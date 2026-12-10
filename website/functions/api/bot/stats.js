@@ -34,9 +34,11 @@ function getPublicMemberProfiles(snapshot, env) {
       const profile = profiles.get(entry.userId) || {
         userId: entry.userId,
         username: entry.username,
+        nickname: entry.nickname,
         avatarUrl: entry.avatarUrl
       };
       profile.username = entry.username;
+      profile.nickname = entry.nickname || profile.nickname || null;
       profile.avatarUrl = entry.avatarUrl || profile.avatarUrl || null;
       profile[category] = {
         score: entry.score,
@@ -63,7 +65,8 @@ export async function onRequestGet({ request, env }) {
   ) {
     return jsonResponse({ error: 'Specify one search or userId value.' }, 400);
   }
-  const search = searchValues[0]?.trim() || '';
+  const rawSearch = searchValues[0]?.trim() || '';
+  const search = rawSearch.replace(/^@/, '').trim();
   if (searchValues.length && (search.length < 2 || search.length > 64)) {
     return jsonResponse({ error: 'search must be between 2 and 64 characters.' }, 400);
   }
@@ -93,16 +96,31 @@ export async function onRequestGet({ request, env }) {
         });
       }
       const query = search.toLocaleLowerCase();
+      const getMatchPriority = profile => {
+        const nickname = (profile.nickname || '').toLocaleLowerCase();
+        const username = profile.username.toLocaleLowerCase();
+        if (nickname === query) return 0;
+        if (username === query) return 1;
+        if (nickname.startsWith(query)) return 2;
+        if (username.startsWith(query)) return 3;
+        return 4;
+      };
       const results = profiles
-        .filter(profile => profile.username.toLocaleLowerCase().includes(query))
+        .filter(profile =>
+          profile.username.toLocaleLowerCase().includes(query) ||
+          (profile.nickname || '').toLocaleLowerCase().includes(query)
+        )
         .sort((left, right) => {
-          const leftStarts = left.username.toLocaleLowerCase().startsWith(query);
-          const rightStarts = right.username.toLocaleLowerCase().startsWith(query);
-          return Number(rightStarts) - Number(leftStarts) ||
+          return getMatchPriority(left) - getMatchPriority(right) ||
             left.username.localeCompare(right.username);
         })
         .slice(0, 20)
-        .map(({ userId, username, avatarUrl }) => ({ userId, username, avatarUrl }));
+        .map(({ userId, username, nickname, avatarUrl }) => ({
+          userId,
+          username,
+          nickname: nickname || null,
+          avatarUrl
+        }));
       return jsonResponse({ available: true, results });
     }
     if (userIds.length) {

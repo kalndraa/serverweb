@@ -92,6 +92,8 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
         seenUserIds.has(entry.userId) ||
         typeof entry.username !== 'string' ||
         entry.username.length > 100 ||
+        (entry.nickname != null &&
+          (typeof entry.nickname !== 'string' || entry.nickname.length > 100)) ||
         !Number.isSafeInteger(entry.score) ||
         entry.score < 1 ||
         (entry.avatarUrl != null && !safeDiscordAvatarUrl(entry.avatarUrl))
@@ -102,6 +104,7 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
       leaderboard.push({
         userId: entry.userId,
         username: entry.username,
+        nickname: typeof entry.nickname === 'string' ? entry.nickname.trim() || null : null,
         score: entry.score,
         avatarUrl: entry.avatarUrl == null ? null : safeDiscordAvatarUrl(entry.avatarUrl)
       });

@@ -72,7 +72,7 @@ The tests call each Pages Function directly with a test-only KV binding and veri
 - `GET /api/health` — API availability and check time.
 - `POST /api/bot/sync` — authenticated bot-to-Pages update; `202` accepted, `401` unauthorized, `400` malformed/expired payload, `409` replay, `413` oversized body, `503` missing or unavailable KV.
 - `GET /api/bot/status` — current bot status and heartbeat time; stale bot details are omitted.
-- `GET /api/bot/stats` — legacy synced vouch total only when `PUBLIC_STATS=true`; `?search=name` returns matching member previews after at least two characters, and `?userId=...` returns the selected member profile. Profile search is limited to enabled public leaderboard categories and does not require `PUBLIC_STATS=true`.
+- `GET /api/bot/stats` — legacy synced vouch total only when `PUBLIC_STATS=true`; `?search=name` returns matching member previews after at least two characters, searching both the server nickname and Discord username (a leading `@` is accepted), and `?userId=...` returns the selected member profile. Profile search is limited to enabled public leaderboard categories and does not require `PUBLIC_STATS=true`.
 - `GET /api/leaderboard/favor?page=1&limit=10` — paginated Favor scores, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES` containing `favor`; scores use the bot's `catcoins + catcoinsPlus × 10` formula and the same eligible-member filters as its Discord leaderboard.
 - `GET /api/leaderboard/vouches?page=1&limit=10` — paginated vouches, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES` containing `vouches`; `limit` is capped at 50.
 - `GET /api/owner` — configured owner profile and safe HTTP(S) links.
@@ -94,7 +94,9 @@ WEBSITE_SYNC_FAVOR=false
 WEBSITE_SYNC_VOUCHES=false
 ```
 
-The bot sends status over outbound HTTPS, so Termux needs no inbound port and no shared directory with Pages. To show both categories and make their synced members searchable, set `WEBSITE_SYNC_FAVOR=true` and `WEBSITE_SYNC_VOUCHES=true` in Termux, then set `PUBLIC_LEADERBOARD_CATEGORIES=favor,vouches` in Pages. Favor entries follow the bot's Discord leaderboard eligibility, excluding owners and users who do not meet its member-role and score rules. Member profile search uses only these already-synced public leaderboard entries; it does not expose the bot's local database or stats that the current sync payload does not contain. To publish the separate aggregate vouch-count statistic, also set `PUBLIC_STATS=true`. Do not enable these unless the data is approved for public display.
+The bot sends status over outbound HTTPS, so Termux needs no inbound port and no shared directory with Pages. To show both categories and make their synced members searchable, set `WEBSITE_SYNC_FAVOR=true` and `WEBSITE_SYNC_VOUCHES=true` in Termux, then set `PUBLIC_LEADERBOARD_CATEGORIES=favor,vouches` in Pages. Favor entries follow the bot's Discord leaderboard eligibility, excluding owners and users who do not meet its member-role and score rules. When a server nickname is available, the site displays it as `nickname (@username)` and searches both names; otherwise it falls back to the Discord username. Member profile search uses only these already-synced public leaderboard entries; it does not expose the bot's local database or stats that the current sync payload does not contain. To publish the separate aggregate vouch-count statistic, also set `PUBLIC_STATS=true`. Do not enable these unless the data is approved for public display.
+
+Restart the Termux bot with the updated sync code for nickname changes to appear on the website.
 
 ## Deployment limitations
 

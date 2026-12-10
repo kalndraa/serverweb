@@ -20,6 +20,12 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function memberLabel(member) {
+  const username = member.username || 'Unknown member';
+  const nickname = member.nickname?.trim();
+  return nickname && nickname !== username ? `${nickname} (@${username})` : username;
+}
+
 async function requestJson(url) {
   const response = await fetch(url, { headers: { Accept: 'application/json' } });
   const body = await response.json().catch(() => ({}));
@@ -171,8 +177,8 @@ async function renderLeaderboard() {
       <div class="leader-row">
         <span class="rank">${item.rank}</span>
         <span class="leader-identity"><span class="avatar leader-avatar" aria-hidden="true">${item.avatarUrl
-          ? `<img src="${escapeHtml(item.avatarUrl)}" alt="" loading="lazy" decoding="async" data-fallback="${escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}">`
-          : escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(item.username)}</span></span>
+          ? `<img src="${escapeHtml(item.avatarUrl)}" alt="" loading="lazy" decoding="async" data-fallback="${escapeHtml((item.nickname || item.username || '?').slice(0, 1).toUpperCase())}">`
+          : escapeHtml((item.nickname || item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(memberLabel(item))}</span></span>
         <span class="leader-score">${category === 'favor'
           ? `${Number(item.score).toLocaleString()} Favor`
           : `${item.score} vouch${item.score === 1 ? '' : 'es'}`}</span>
@@ -243,9 +249,9 @@ async function renderStatistics() {
   const initialSearch = params.get('search') || '';
   appRoot.innerHTML = `
     <section class="page">
-      <header class="section-heading"><p class="eyebrow">Member profile</p><h1>Statistics</h1><p>Search a member by name, then select a match to view their profile stats.</p></header>
-      <label class="member-search-label" for="member-search">Member name</label>
-      <input id="member-search" class="member-search" type="search" minlength="2" maxlength="64" autocomplete="off" placeholder="Type at least 2 characters" value="${escapeHtml(initialSearch)}">
+      <header class="section-heading"><p class="eyebrow">Member profile</p><h1>Statistics</h1><p>Search by server nickname or Discord username, then select a match to view their profile stats.</p></header>
+      <label class="member-search-label" for="member-search">Nickname or username</label>
+      <input id="member-search" class="member-search" type="search" minlength="2" maxlength="64" autocomplete="off" placeholder="Type a nickname or username" value="${escapeHtml(initialSearch)}">
       <p class="member-search-hint">Matches use the currently enabled bot-synced leaderboard data.</p>
       <div id="member-search-results" class="member-results" aria-live="polite"></div>
       <div id="member-stats-profile"></div>
@@ -281,11 +287,11 @@ async function renderStatistics() {
         return;
       }
       results.innerHTML = `<div class="member-result-list">${response.results.map(member => `
-        <button class="member-result" type="button" data-member-id="${escapeHtml(member.userId)}" aria-label="View stats for ${escapeHtml(member.username)}">
+        <button class="member-result" type="button" data-member-id="${escapeHtml(member.userId)}" aria-label="View stats for ${escapeHtml(memberLabel(member))}">
           <span class="avatar member-result-avatar" aria-hidden="true">${member.avatarUrl
-            ? `<img src="${escapeHtml(member.avatarUrl)}" alt="" loading="lazy" decoding="async" data-fallback="${escapeHtml((member.username || '?').slice(0, 1).toUpperCase())}">`
-            : escapeHtml((member.username || '?').slice(0, 1).toUpperCase())}</span>
-          <span class="member-result-copy"><strong>${escapeHtml(member.username)}</strong><small>View member stats</small></span>
+            ? `<img src="${escapeHtml(member.avatarUrl)}" alt="" loading="lazy" decoding="async" data-fallback="${escapeHtml((member.nickname || member.username || '?').slice(0, 1).toUpperCase())}">`
+            : escapeHtml((member.nickname || member.username || '?').slice(0, 1).toUpperCase())}</span>
+          <span class="member-result-copy"><strong>${escapeHtml(memberLabel(member))}</strong><small>View member stats</small></span>
           <span class="member-result-arrow" aria-hidden="true">→</span>
         </button>`).join('')}</div>`;
       results.querySelectorAll('.member-result-avatar img').forEach(image => {
@@ -336,14 +342,14 @@ async function renderStatistics() {
         ['Vouch rank', `#${profile.vouches.rank}`]
       );
     }
-    const initial = (profile.username || '?').slice(0, 1).toUpperCase();
+    const initial = (profile.nickname || profile.username || '?').slice(0, 1).toUpperCase();
     profileContainer.innerHTML = `
       <article class="glass-card member-profile">
         <div class="member-profile-heading">
           <span class="avatar member-profile-avatar" aria-hidden="true">${profile.avatarUrl
             ? `<img src="${escapeHtml(profile.avatarUrl)}" alt="" data-fallback="${escapeHtml(initial)}">`
             : escapeHtml(initial)}</span>
-          <div class="profile-copy"><h2>${escapeHtml(profile.username)}</h2><p>Member profile</p></div>
+          <div class="profile-copy"><h2>${escapeHtml(memberLabel(profile))}</h2><p>Member profile</p></div>
         </div>
         ${metrics.length
           ? `<div class="stats-grid member-profile-stats">${metrics.map(([label, value]) => `<article class="glass-card stat-card"><p>${escapeHtml(label)}</p><strong>${escapeHtml(value)}</strong></article>`).join('')}</div>`

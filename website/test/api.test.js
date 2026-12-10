@@ -59,6 +59,7 @@ function makeSyncPayload(overrides = {}) {
         {
           userId: '100000000000000003',
           username: 'Star',
+          nickname: 'Starry',
           score: 20,
           avatarUrl: 'https://cdn.discordapp.com/avatars/100000000000000003/avatar.png'
         },
@@ -68,7 +69,7 @@ function makeSyncPayload(overrides = {}) {
     vouches: {
       total: 3,
       leaderboard: [
-        { userId: '100000000000000001', username: 'Moonlit', score: 2 },
+        { userId: '100000000000000001', username: 'Moonlit', nickname: 'Moon Rider', score: 2 },
         { userId: '100000000000000002', username: 'Dusk', score: 1 }
       ]
     },
@@ -220,6 +221,23 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   });
   assert.equal(invalidFavor.status, 400);
 
+  const invalidNickname = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(makeSyncPayload({
+        favor: {
+          total: 26,
+          leaderboard: makeSyncPayload().favor.leaderboard.map((entry, index) =>
+            index === 0 ? { ...entry, nickname: { invalid: true } } : entry
+          )
+        }
+      }))
+    }),
+    env: baseEnv
+  });
+  assert.equal(invalidNickname.status, 400);
+
   const unsafeAvatar = await postSync({
     request: makeRequest('/api/bot/sync', {
       method: 'POST',
@@ -262,6 +280,7 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.deepEqual(Object.keys(stored).sort(), ['bot', 'favor', 'online', 'timestamp', 'vouches']);
   assert.equal(stored.bot.username, 'Example Bot');
   assert.equal(stored.favor.leaderboard[0].avatarUrl, payload.favor.leaderboard[0].avatarUrl);
+  assert.equal(stored.favor.leaderboard[0].nickname, 'Starry');
   assert.equal(stored.favor.leaderboard[1].avatarUrl, null);
   assert.equal('intro' in stored, false);
 
@@ -313,19 +332,22 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
     searchSnapshot.favor.leaderboard[0],
     {
       userId: '100000000000000005',
-      username: 'Kai',
+      username: 'KaiUser',
+      nickname: 'Kai',
       score: 10,
       avatarUrl: 'https://cdn.discordapp.com/avatars/100000000000000005/avatar.png'
     },
     {
       userId: '100000000000000006',
-      username: 'Kaii',
+      username: 'KaiiUser',
+      nickname: 'Kaii',
       score: 9,
       avatarUrl: null
     },
     {
       userId: '100000000000000007',
-      username: 'Kaisela',
+      username: 'KaiselaUser',
+      nickname: 'Kaisela',
       score: 8,
       avatarUrl: null
     },
@@ -343,8 +365,12 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   });
   const searchResult = await responseJson(searchResponse);
   assert.equal(searchResponse.status, 200);
-  assert.deepEqual(searchResult.results.map(member => member.username), ['Kai', 'Kaii', 'Kaisela']);
+  assert.deepEqual(searchResult.results.map(member => member.nickname).sort(), ['Kai', 'Kaii', 'Kaisela']);
   assert.equal('score' in searchResult.results[0], false);
+  assert.equal((await responseJson(await getStats({
+    request: makeRequest('/api/bot/stats?search=@kaiselauser'),
+    env: enabledEnv
+  }))).results[0].username, 'KaiselaUser');
 
   const profileResponse = await getStats({
     request: makeRequest('/api/bot/stats?userId=100000000000000005'),
@@ -352,9 +378,21 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   });
   const profileResult = await responseJson(profileResponse);
   assert.equal(profileResponse.status, 200);
-  assert.equal(profileResult.profile.username, 'Kai');
+  assert.equal(profileResult.profile.username, 'KaiUser');
+  assert.equal(profileResult.profile.nickname, 'Kai');
   assert.deepEqual(profileResult.profile.favor, { score: 10, rank: 2, tier: 'Mid Tier' });
   assert.equal('vouches' in profileResult.profile, false);
+  const vouchNicknameSearch = await responseJson(await getStats({
+    request: makeRequest('/api/bot/stats?search=moon%20rider'),
+    env: enabledEnv
+  }));
+  assert.equal(vouchNicknameSearch.results[0].username, 'Moonlit');
+  const vouchProfile = await responseJson(await getStats({
+    request: makeRequest('/api/bot/stats?userId=100000000000000001'),
+    env: enabledEnv
+  }));
+  assert.equal(vouchProfile.profile.nickname, 'Moon Rider');
+  assert.deepEqual(vouchProfile.profile.vouches, { score: 2, rank: 1 });
   assert.equal((await getStats({
     request: makeRequest('/api/bot/stats?search=k'),
     env: enabledEnv
@@ -386,8 +424,10 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.equal(page.total, 2);
   assert.equal(page.pages, 2);
   assert.equal(page.items[0].username, 'Moonlit');
+  assert.equal(page.items[0].nickname, 'Moon Rider');
   assert.deepEqual(Object.keys(page.items[0]).sort(), [
     'avatarUrl',
+    'nickname',
     'rank',
     'score',
     'userId',
@@ -411,6 +451,7 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.equal(favorPage.total, 2);
   assert.equal(favorPage.pages, 2);
   assert.equal(favorPage.items[0].username, 'Star');
+  assert.equal(favorPage.items[0].nickname, 'Starry');
   assert.equal(favorPage.items[0].score, 20);
   assert.equal(
     favorPage.items[0].avatarUrl,

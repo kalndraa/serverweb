@@ -1,9 +1,9 @@
-------formdata-undici-089375629061
+------formdata-undici-063198272887
 Content-Disposition: form-data; name="metadata"
 
-{"main_module":"functionsWorker-0.8162479251436789.js"}
-------formdata-undici-089375629061
-Content-Disposition: form-data; name="functionsWorker-0.8162479251436789.js"; filename="functionsWorker-0.8162479251436789.js"
+{"main_module":"functionsWorker-0.3617995428189098.js"}
+------formdata-undici-063198272887
+Content-Disposition: form-data; name="functionsWorker-0.3617995428189098.js"; filename="functionsWorker-0.3617995428189098.js"
 Content-Type: application/javascript+module
 
 var __defProp = Object.defineProperty;
@@ -177,9 +177,11 @@ function getPublicMemberProfiles(snapshot, env) {
       const profile = profiles.get(entry.userId) || {
         userId: entry.userId,
         username: entry.username,
+        nickname: entry.nickname,
         avatarUrl: entry.avatarUrl
       };
       profile.username = entry.username;
+      profile.nickname = entry.nickname || profile.nickname || null;
       profile.avatarUrl = entry.avatarUrl || profile.avatarUrl || null;
       profile[category] = {
         score: entry.score,
@@ -199,7 +201,8 @@ async function onRequestGet({ request, env }) {
   if (searchValues.length > 1 || userIds.length > 1 || searchValues.length && userIds.length) {
     return jsonResponse({ error: "Specify one search or userId value." }, 400);
   }
-  const search = searchValues[0]?.trim() || "";
+  const rawSearch = searchValues[0]?.trim() || "";
+  const search = rawSearch.replace(/^@/, "").trim();
   if (searchValues.length && (search.length < 2 || search.length > 64)) {
     return jsonResponse({ error: "search must be between 2 and 64 characters." }, 400);
   }
@@ -227,11 +230,25 @@ async function onRequestGet({ request, env }) {
         });
       }
       const query = search.toLocaleLowerCase();
-      const results = profiles.filter((profile) => profile.username.toLocaleLowerCase().includes(query)).sort((left, right) => {
-        const leftStarts = left.username.toLocaleLowerCase().startsWith(query);
-        const rightStarts = right.username.toLocaleLowerCase().startsWith(query);
-        return Number(rightStarts) - Number(leftStarts) || left.username.localeCompare(right.username);
-      }).slice(0, 20).map(({ userId, username, avatarUrl }) => ({ userId, username, avatarUrl }));
+      const getMatchPriority = /* @__PURE__ */ __name((profile) => {
+        const nickname = (profile.nickname || "").toLocaleLowerCase();
+        const username = profile.username.toLocaleLowerCase();
+        if (nickname === query) return 0;
+        if (username === query) return 1;
+        if (nickname.startsWith(query)) return 2;
+        if (username.startsWith(query)) return 3;
+        return 4;
+      }, "getMatchPriority");
+      const results = profiles.filter(
+        (profile) => profile.username.toLocaleLowerCase().includes(query) || (profile.nickname || "").toLocaleLowerCase().includes(query)
+      ).sort((left, right) => {
+        return getMatchPriority(left) - getMatchPriority(right) || left.username.localeCompare(right.username);
+      }).slice(0, 20).map(({ userId, username, nickname, avatarUrl }) => ({
+        userId,
+        username,
+        nickname: nickname || null,
+        avatarUrl
+      }));
       return jsonResponse({ available: true, results });
     }
     if (userIds.length) {
@@ -328,13 +345,14 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
     const seenUserIds = /* @__PURE__ */ new Set();
     const leaderboard = [];
     for (const entry of entries) {
-      if (!entry || typeof entry.userId !== "string" || !/^\d{17,20}$/.test(entry.userId) || seenUserIds.has(entry.userId) || typeof entry.username !== "string" || entry.username.length > 100 || !Number.isSafeInteger(entry.score) || entry.score < 1 || entry.avatarUrl != null && !safeDiscordAvatarUrl(entry.avatarUrl)) {
+      if (!entry || typeof entry.userId !== "string" || !/^\d{17,20}$/.test(entry.userId) || seenUserIds.has(entry.userId) || typeof entry.username !== "string" || entry.username.length > 100 || entry.nickname != null && (typeof entry.nickname !== "string" || entry.nickname.length > 100) || !Number.isSafeInteger(entry.score) || entry.score < 1 || entry.avatarUrl != null && !safeDiscordAvatarUrl(entry.avatarUrl)) {
         return null;
       }
       seenUserIds.add(entry.userId);
       leaderboard.push({
         userId: entry.userId,
         username: entry.username,
+        nickname: typeof entry.nickname === "string" ? entry.nickname.trim() || null : null,
         score: entry.score,
         avatarUrl: entry.avatarUrl == null ? null : safeDiscordAvatarUrl(entry.avatarUrl)
       });
@@ -554,7 +572,7 @@ async function onRequest({ request, env, next }) {
 }
 __name(onRequest, "onRequest");
 
-// ../.wrangler/tmp/pages-ylaH9Q/functionsRoutes-0.4873144752034243.mjs
+// ../.wrangler/tmp/pages-24OSi9/functionsRoutes-0.6316600927293338.mjs
 var routes = [
   {
     routePath: "/api/bot/stats",
@@ -1086,4 +1104,4 @@ export {
   pages_template_worker_default as default
 };
 
-------formdata-undici-089375629061--
+------formdata-undici-063198272887--
