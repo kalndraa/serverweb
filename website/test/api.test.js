@@ -9,6 +9,7 @@ import { onRequestPost as postSync } from '../functions/api/bot/sync.js';
 import { onRequestGet as getStatus } from '../functions/api/bot/status.js';
 import { onRequestGet as getStats } from '../functions/api/bot/stats.js';
 import { onRequestGet as getLeaderboard } from '../functions/api/leaderboard/vouches.js';
+import { onRequestGet as getFavorLeaderboard } from '../functions/api/leaderboard/favor.js';
 
 const syncSecret = 'test-secret-with-at-least-thirty-two-bytes';
 
@@ -51,6 +52,13 @@ function makeSyncPayload(overrides = {}) {
       avatarUrl: 'https://cdn.discordapp.com/avatars/123/avatar.png',
       latencyMs: 42,
       uptimeSeconds: 120
+    },
+    favor: {
+      total: 26,
+      leaderboard: [
+        { userId: '100000000000000003', username: 'Star', score: 20 },
+        { userId: '100000000000000004', username: 'Glimmer', score: 6 }
+      ]
     },
     vouches: {
       total: 3,
@@ -195,6 +203,18 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   });
   assert.equal(invalidPayload.status, 400);
 
+  const invalidFavor = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(makeSyncPayload({
+        favor: { total: 25, leaderboard: makeSyncPayload().favor.leaderboard }
+      }))
+    }),
+    env: baseEnv
+  });
+  assert.equal(invalidFavor.status, 400);
+
   const noKv = await postSync({
     request: makeRequest('/api/bot/sync', {
       method: 'POST',
@@ -217,8 +237,9 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.equal(syncResponse.status, 202);
   assert.equal(kv.lastExpirationTtl, 150);
   const stored = kv.values.get('latest');
-  assert.deepEqual(Object.keys(stored).sort(), ['bot', 'online', 'timestamp', 'vouches']);
+  assert.deepEqual(Object.keys(stored).sort(), ['bot', 'favor', 'online', 'timestamp', 'vouches']);
   assert.equal(stored.bot.username, 'Example Bot');
+  assert.deepEqual(stored.favor, payload.favor);
   assert.equal('intro' in stored, false);
 
   const replay = await postSync({
@@ -252,8 +273,17 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
     env: baseEnv
   });
   assert.equal(hiddenLeaderboard.status, 404);
+  const hiddenFavorLeaderboard = await getFavorLeaderboard({
+    request: makeRequest('/api/leaderboard/favor'),
+    env: baseEnv
+  });
+  assert.equal(hiddenFavorLeaderboard.status, 404);
+  assert.equal((await getFavorLeaderboard({
+    request: makeRequest('/api/leaderboard/favor'),
+    env: { ...baseEnv, PUBLIC_LEADERBOARD_CATEGORIES: 'vouches' }
+  })).status, 404);
 
-  const enabledEnv = { ...baseEnv, PUBLIC_LEADERBOARD_CATEGORIES: 'vouches' };
+  const enabledEnv = { ...baseEnv, PUBLIC_LEADERBOARD_CATEGORIES: 'favor,vouches' };
   const pageResponse = await getLeaderboard({
     request: makeRequest('/api/leaderboard/vouches?page=1&limit=1'),
     env: enabledEnv
@@ -278,6 +308,21 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
     env: enabledEnv
   })).status, 400);
 
+  const favorPageResponse = await getFavorLeaderboard({
+    request: makeRequest('/api/leaderboard/favor?page=1&limit=1'),
+    env: enabledEnv
+  });
+  const favorPage = await responseJson(favorPageResponse);
+  assert.equal(favorPage.category, 'favor');
+  assert.equal(favorPage.total, 2);
+  assert.equal(favorPage.pages, 2);
+  assert.equal(favorPage.items[0].username, 'Star');
+  assert.equal(favorPage.items[0].score, 20);
+  assert.equal((await getFavorLeaderboard({
+    request: makeRequest('/api/leaderboard/favor?page=1&page=2'),
+    env: enabledEnv
+  })).status, 400);
+
   kv.values.set('latest', { ...stored, timestamp: Date.now() - 90001 });
   const staleStatus = await responseJson(await getStatus({ env: baseEnv }));
   assert.equal(staleStatus.online, false);
@@ -286,6 +331,10 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.equal((await getStats({ env: { ...baseEnv, PUBLIC_STATS: 'true' } })).status, 503);
   assert.equal((await getLeaderboard({
     request: makeRequest('/api/leaderboard/vouches'),
+    env: enabledEnv
+  })).status, 503);
+  assert.equal((await getFavorLeaderboard({
+    request: makeRequest('/api/leaderboard/favor'),
     env: enabledEnv
   })).status, 503);
 });
@@ -297,5 +346,9 @@ test('bot endpoints report unavailable storage instead of using in-memory produc
   assert.equal((await getLeaderboard({
     request: makeRequest('/api/leaderboard/vouches'),
     env: { ...env, PUBLIC_LEADERBOARD_CATEGORIES: 'vouches' }
+  })).status, 503);
+  assert.equal((await getFavorLeaderboard({
+    request: makeRequest('/api/leaderboard/favor'),
+    env: { ...env, PUBLIC_LEADERBOARD_CATEGORIES: 'favor' }
   })).status, 503);
 });

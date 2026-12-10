@@ -118,16 +118,20 @@ export function parseOwnerLinks(value) {
 }
 
 export function readVouches(snapshot) {
-  const vouches = snapshot?.vouches;
+  return readLeaderboard(snapshot, 'vouches');
+}
+
+export function readLeaderboard(snapshot, category) {
+  const leaderboard = snapshot?.[category];
   if (
-    !vouches ||
-    !Number.isSafeInteger(vouches.total) ||
-    vouches.total < 0 ||
-    !Array.isArray(vouches.leaderboard)
+    !leaderboard ||
+    !Number.isSafeInteger(leaderboard.total) ||
+    leaderboard.total < 0 ||
+    !Array.isArray(leaderboard.leaderboard)
   ) {
     return null;
   }
-  return vouches;
+  return leaderboard;
 }
 
 export async function readJsonRequest(request, maxBytes = 1024 * 1024) {

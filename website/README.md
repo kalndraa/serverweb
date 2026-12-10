@@ -40,7 +40,7 @@ Set these in **Pages → Settings → Variables and Secrets**. Apply the relevan
 | `BOT_HEARTBEAT_TIMEOUT_MS` | Variable; `90000` | Maximum sync age before the bot is offline. |
 | `CORS_ORIGINS` | Variable; empty for same-origin | Comma-separated exact allowed origins if a separate frontend needs cross-origin access. |
 | `PUBLIC_STATS` | Variable; `false` | Set to `true` only to publish synced vouch totals. |
-| `PUBLIC_LEADERBOARD_CATEGORIES` | Variable; empty | Set to `vouches` only after approving publication. |
+| `PUBLIC_LEADERBOARD_CATEGORIES` | Variable; empty | Comma-separated approved categories, for example `favor,vouches`. |
 | `SUPPORT_URL`, `DISCORD_INVITE_URL` | Optional variables | Home-page destinations. |
 | `OWNER_USERNAME`, `OWNER_DISPLAY_NAME`, `OWNER_BIO`, `OWNER_DISCORD_ID`, `OWNER_AVATAR_URL` | Optional variables | Owner profile. Blank values remain unconfigured, not fabricated. |
 | `OWNER_LINKS_JSON` | Variable; `[]` | JSON array of labeled HTTP(S) links. |
@@ -73,13 +73,14 @@ The tests call each Pages Function directly with a test-only KV binding and veri
 - `POST /api/bot/sync` — authenticated bot-to-Pages update; `202` accepted, `401` unauthorized, `400` malformed/expired payload, `409` replay, `413` oversized body, `503` missing or unavailable KV.
 - `GET /api/bot/status` — current bot status and heartbeat time; stale bot details are omitted.
 - `GET /api/bot/stats` — synced vouch total only when `PUBLIC_STATS=true`.
-- `GET /api/leaderboard/vouches?page=1&limit=10` — paginated vouches, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES=vouches`; `limit` is capped at 50.
+- `GET /api/leaderboard/favor?page=1&limit=10` — paginated Favor scores, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES` containing `favor`; scores use the bot's `catcoins + catcoinsPlus × 10` formula and the same eligible-member filters as its Discord leaderboard.
+- `GET /api/leaderboard/vouches?page=1&limit=10` — paginated vouches, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES` containing `vouches`; `limit` is capped at 50.
 - `GET /api/owner` — configured owner profile and safe HTTP(S) links.
 - `GET /api/site-config` — configured support and Discord invite links.
 
 CORS is enforced by `functions/api/_middleware.js`; origins must exactly match `CORS_ORIGINS`. Consider adding a Cloudflare rate-limiting rule for `/api/*` (120 requests per minute, matching the prior server limit) in the zone's WAF settings.
 
-The bot's `autoStaff` message and voice fields describe staff-candidate activity, not community-wide totals, so they are not published. Member avatar URLs are absent from the source JSON, therefore leaderboard entries use initials rather than invented/stale avatars. Vouch sync is disabled by default.
+The bot's `autoStaff` message and voice fields describe staff-candidate activity, not community-wide totals, so they are not published. Member avatar URLs are absent from the source JSON, therefore leaderboard entries use initials rather than invented/stale avatars. Favor and vouch sync are disabled by default.
 
 ## Termux bot integration
 
@@ -89,10 +90,11 @@ Add these values to the bot's Termux environment. `WEBSITE_API_URL` is the Pages
 WEBSITE_API_URL=https://YOUR-PAGES-DOMAIN
 WEBSITE_SYNC_SECRET=YOUR_NEW_SECRET
 WEBSITE_SYNC_INTERVAL_MS=30000
+WEBSITE_SYNC_FAVOR=false
 WEBSITE_SYNC_VOUCHES=false
 ```
 
-The bot sends status over outbound HTTPS, so Termux needs no inbound port and no shared directory with Pages. To enable vouch publication, explicitly set `WEBSITE_SYNC_VOUCHES=true` in Termux and configure `PUBLIC_STATS=true` and/or `PUBLIC_LEADERBOARD_CATEGORIES=vouches` in Pages. Do not enable these unless the data is approved for public display.
+The bot sends status over outbound HTTPS, so Termux needs no inbound port and no shared directory with Pages. To show both categories, set `WEBSITE_SYNC_FAVOR=true` and `WEBSITE_SYNC_VOUCHES=true` in Termux, then set `PUBLIC_LEADERBOARD_CATEGORIES=favor,vouches` in Pages. Favor entries follow the bot's Discord leaderboard eligibility, excluding owners and users who do not meet its member-role and score rules. To publish the separate vouch-count statistic, also set `PUBLIC_STATS=true`. Do not enable these unless the data is approved for public display.
 
 ## Deployment limitations
 

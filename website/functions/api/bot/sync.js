@@ -60,10 +60,10 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
     return null;
   }
 
-  let vouches = null;
-  if (payload.vouches != null) {
-    const entries = payload.vouches.leaderboard;
-    const total = payload.vouches.total;
+  function validateLeaderboard(value) {
+    if (value == null) return null;
+    const entries = value.leaderboard;
+    const total = value.total;
     if (
       !Array.isArray(entries) ||
       entries.length > 5000 ||
@@ -101,8 +101,15 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
     leaderboard.sort(
       (left, right) => right.score - left.score || left.username.localeCompare(right.username)
     );
-    vouches = { total, leaderboard };
+    return { total, leaderboard };
   }
+
+  const favor = validateLeaderboard(payload.favor);
+  const vouches = validateLeaderboard(payload.vouches);
+  if (
+    (payload.favor != null && !favor) ||
+    (payload.vouches != null && !vouches)
+  ) return null;
 
   return {
     timestamp: payload.timestamp,
@@ -113,6 +120,7 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
       latencyMs: bot.latencyMs ?? null,
       uptimeSeconds: bot.uptimeSeconds
     },
+    favor,
     vouches
   };
 }

@@ -6,7 +6,7 @@ const apiNotice = document.querySelector('#api-notice');
 const state = {
   botOnline: false,
   apiAvailable: false,
-  pageByCategory: { vouches: 1 },
+  pageByCategory: { favor: 1, vouches: 1 },
   status: null
 };
 
@@ -161,18 +161,28 @@ async function renderLeaderboard() {
     return;
   }
 
-  const category = 'vouches';
+  const requestedCategory = new URLSearchParams(window.location.search).get('category');
+  const category = ['favor', 'vouches'].includes(requestedCategory) ? requestedCategory : 'favor';
   const page = state.pageByCategory[category] || 1;
-  appRoot.innerHTML = '<section class="page"><p class="loading">Gathering the latest standings…</p></section>';
-  try {
-    const result = await requestJson(`/api/leaderboard/${category}?page=${page}&limit=10`);
-    const options = result.items.map(item => `
+  const renderPage = (result, error = null) => {
+    const rows = result?.items.map(item => `
       <div class="leader-row">
         <span class="rank">${item.rank}</span>
         <span class="leader-identity"><span class="avatar" aria-hidden="true">${escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(item.username)}</span></span>
-        <span class="leader-score">${item.score} vouch${item.score === 1 ? '' : 'es'}</span>
+        <span class="leader-score">${category === 'favor'
+          ? `${Number(item.score).toLocaleString()} Favor`
+          : `${item.score} vouch${item.score === 1 ? '' : 'es'}`}</span>
       </div>`).join('');
-    const rows = options || '<div class="notice-card">No public leaderboard entries are available yet.</div>';
+    const content = error
+      ? `<div class="glass-card notice-card"><strong>Leaderboard unavailable</strong>${escapeHtml(error)}</div>`
+      : result
+        ? `<div class="glass-card leaderboard">${rows || '<div class="notice-card">No public leaderboard entries are available yet.</div>'}</div>
+        <div class="pagination">
+          <button class="button button-quiet" type="button" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>Previous</button>
+          <span class="page-indicator">Page ${result.pages ? page : 0} of ${result.pages}</span>
+          <button class="button button-quiet" type="button" data-page="${page + 1}" ${page >= result.pages ? 'disabled' : ''}>Next</button>
+        </div>`
+        : '<p class="loading">Gathering the latest standings…</p>';
     appRoot.innerHTML = `
       <section class="page">
         <header class="section-heading">
@@ -181,15 +191,19 @@ async function renderLeaderboard() {
           <p>Only configured, approved bot data is shown here.</p>
         </header>
         <div class="toolbar"><label for="leaderboard-category">Category
-          <select id="leaderboard-category"><option value="vouches">Vouches</option></select>
-        </label><span class="status-label">${result.total} entr${result.total === 1 ? 'y' : 'ies'}</span></div>
-        <div class="glass-card leaderboard">${rows}</div>
-        <div class="pagination">
-          <button class="button button-quiet" type="button" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>Previous</button>
-          <span class="page-indicator">Page ${result.pages ? page : 0} of ${result.pages}</span>
-          <button class="button button-quiet" type="button" data-page="${page + 1}" ${page >= result.pages ? 'disabled' : ''}>Next</button>
-        </div>
+          <select id="leaderboard-category">
+            <option value="favor" ${category === 'favor' ? 'selected' : ''}>Favor</option>
+            <option value="vouches" ${category === 'vouches' ? 'selected' : ''}>Vouches</option>
+          </select>
+        </label>${result ? `<span class="status-label">${result.total} entr${result.total === 1 ? 'y' : 'ies'}</span>` : ''}</div>
+        ${content}
       </section>`;
+
+    appRoot.querySelector('#leaderboard-category').addEventListener('change', event => {
+      const nextCategory = event.target.value;
+      history.pushState({}, '', `/leaderboard?category=${nextCategory}`);
+      renderLeaderboard();
+    });
     appRoot.querySelectorAll('[data-page]').forEach(button => {
       button.addEventListener('click', () => {
         const nextPage = Number(button.dataset.page);
@@ -198,8 +212,14 @@ async function renderLeaderboard() {
         renderLeaderboard();
       });
     });
+  };
+
+  renderPage(null);
+  try {
+    const result = await requestJson(`/api/leaderboard/${category}?page=${page}&limit=10`);
+    renderPage(result);
   } catch (error) {
-    appRoot.innerHTML = renderUnavailable('Leaderboard', error.message);
+    renderPage(null, error.message);
   }
 }
 
