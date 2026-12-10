@@ -307,6 +307,77 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   })).status, 404);
 
   const enabledEnv = { ...baseEnv, PUBLIC_LEADERBOARD_CATEGORIES: 'favor,vouches' };
+  const originalSnapshot = kv.values.get('latest');
+  const searchSnapshot = structuredClone(originalSnapshot);
+  searchSnapshot.favor.leaderboard = [
+    searchSnapshot.favor.leaderboard[0],
+    {
+      userId: '100000000000000005',
+      username: 'Kai',
+      score: 10,
+      avatarUrl: 'https://cdn.discordapp.com/avatars/100000000000000005/avatar.png'
+    },
+    {
+      userId: '100000000000000006',
+      username: 'Kaii',
+      score: 9,
+      avatarUrl: null
+    },
+    {
+      userId: '100000000000000007',
+      username: 'Kaisela',
+      score: 8,
+      avatarUrl: null
+    },
+    searchSnapshot.favor.leaderboard[1]
+  ];
+  searchSnapshot.favor.total = searchSnapshot.favor.leaderboard.reduce(
+    (sum, entry) => sum + entry.score,
+    0
+  );
+  kv.values.set('latest', searchSnapshot);
+
+  const searchResponse = await getStats({
+    request: makeRequest('/api/bot/stats?search=kAi'),
+    env: enabledEnv
+  });
+  const searchResult = await responseJson(searchResponse);
+  assert.equal(searchResponse.status, 200);
+  assert.deepEqual(searchResult.results.map(member => member.username), ['Kai', 'Kaii', 'Kaisela']);
+  assert.equal('score' in searchResult.results[0], false);
+
+  const profileResponse = await getStats({
+    request: makeRequest('/api/bot/stats?userId=100000000000000005'),
+    env: enabledEnv
+  });
+  const profileResult = await responseJson(profileResponse);
+  assert.equal(profileResponse.status, 200);
+  assert.equal(profileResult.profile.username, 'Kai');
+  assert.deepEqual(profileResult.profile.favor, { score: 10, rank: 2, tier: 'Mid Tier' });
+  assert.equal('vouches' in profileResult.profile, false);
+  assert.equal((await getStats({
+    request: makeRequest('/api/bot/stats?search=k'),
+    env: enabledEnv
+  })).status, 400);
+  assert.equal((await getStats({
+    request: makeRequest('/api/bot/stats?search=kai&userId=100000000000000005'),
+    env: enabledEnv
+  })).status, 400);
+  assert.equal((await getStats({
+    request: makeRequest('/api/bot/stats?userId=not-a-discord-id'),
+    env: enabledEnv
+  })).status, 400);
+  assert.equal((await getStats({
+    request: makeRequest('/api/bot/stats?userId=100000000000000099'),
+    env: enabledEnv
+  })).status, 404);
+  const disabledSearch = await responseJson(await getStats({
+    request: makeRequest('/api/bot/stats?search=kai'),
+    env: baseEnv
+  }));
+  assert.equal(disabledSearch.available, false);
+  kv.values.set('latest', originalSnapshot);
+
   const pageResponse = await getLeaderboard({
     request: makeRequest('/api/leaderboard/vouches?page=1&limit=1'),
     env: enabledEnv

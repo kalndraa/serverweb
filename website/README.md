@@ -39,8 +39,8 @@ Set these in **Pages → Settings → Variables and Secrets**. Apply the relevan
 | `BOT_SYNC_SECRET` | Encrypted secret; at least 32 bytes | Bearer credential for bot sync. Never put this in Git or a Pages plaintext variable. |
 | `BOT_HEARTBEAT_TIMEOUT_MS` | Variable; `90000` | Maximum sync age before the bot is offline. |
 | `CORS_ORIGINS` | Variable; empty for same-origin | Comma-separated exact allowed origins if a separate frontend needs cross-origin access. |
-| `PUBLIC_STATS` | Variable; `false` | Set to `true` only to publish synced vouch totals. |
-| `PUBLIC_LEADERBOARD_CATEGORIES` | Variable; empty | Comma-separated approved categories, for example `favor,vouches`. |
+| `PUBLIC_STATS` | Variable; `false` | Set to `true` only to publish the legacy aggregate vouch total. |
+| `PUBLIC_LEADERBOARD_CATEGORIES` | Variable; empty | Comma-separated approved categories, for example `favor,vouches`; these categories also provide member search/profile data. |
 | `SUPPORT_URL`, `DISCORD_INVITE_URL` | Optional variables | Home-page destinations. |
 | `OWNER_USERNAME`, `OWNER_DISPLAY_NAME`, `OWNER_BIO`, `OWNER_DISCORD_ID`, `OWNER_AVATAR_URL` | Optional variables | Owner profile. Blank values remain unconfigured, not fabricated. |
 | `OWNER_LINKS_JSON` | Variable; `[]` | JSON array of labeled HTTP(S) links. |
@@ -72,7 +72,7 @@ The tests call each Pages Function directly with a test-only KV binding and veri
 - `GET /api/health` — API availability and check time.
 - `POST /api/bot/sync` — authenticated bot-to-Pages update; `202` accepted, `401` unauthorized, `400` malformed/expired payload, `409` replay, `413` oversized body, `503` missing or unavailable KV.
 - `GET /api/bot/status` — current bot status and heartbeat time; stale bot details are omitted.
-- `GET /api/bot/stats` — synced vouch total only when `PUBLIC_STATS=true`.
+- `GET /api/bot/stats` — legacy synced vouch total only when `PUBLIC_STATS=true`; `?search=name` returns matching member previews after at least two characters, and `?userId=...` returns the selected member profile. Profile search is limited to enabled public leaderboard categories and does not require `PUBLIC_STATS=true`.
 - `GET /api/leaderboard/favor?page=1&limit=10` — paginated Favor scores, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES` containing `favor`; scores use the bot's `catcoins + catcoinsPlus × 10` formula and the same eligible-member filters as its Discord leaderboard.
 - `GET /api/leaderboard/vouches?page=1&limit=10` — paginated vouches, enabled only by `PUBLIC_LEADERBOARD_CATEGORIES` containing `vouches`; `limit` is capped at 50.
 - `GET /api/owner` — configured owner profile and safe HTTP(S) links.
@@ -94,7 +94,7 @@ WEBSITE_SYNC_FAVOR=false
 WEBSITE_SYNC_VOUCHES=false
 ```
 
-The bot sends status over outbound HTTPS, so Termux needs no inbound port and no shared directory with Pages. To show both categories, set `WEBSITE_SYNC_FAVOR=true` and `WEBSITE_SYNC_VOUCHES=true` in Termux, then set `PUBLIC_LEADERBOARD_CATEGORIES=favor,vouches` in Pages. Favor entries follow the bot's Discord leaderboard eligibility, excluding owners and users who do not meet its member-role and score rules. To publish the separate vouch-count statistic, also set `PUBLIC_STATS=true`. Do not enable these unless the data is approved for public display.
+The bot sends status over outbound HTTPS, so Termux needs no inbound port and no shared directory with Pages. To show both categories and make their synced members searchable, set `WEBSITE_SYNC_FAVOR=true` and `WEBSITE_SYNC_VOUCHES=true` in Termux, then set `PUBLIC_LEADERBOARD_CATEGORIES=favor,vouches` in Pages. Favor entries follow the bot's Discord leaderboard eligibility, excluding owners and users who do not meet its member-role and score rules. Member profile search uses only these already-synced public leaderboard entries; it does not expose the bot's local database or stats that the current sync payload does not contain. To publish the separate aggregate vouch-count statistic, also set `PUBLIC_STATS=true`. Do not enable these unless the data is approved for public display.
 
 ## Deployment limitations
 

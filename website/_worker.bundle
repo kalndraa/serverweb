@@ -1,9 +1,9 @@
-------formdata-undici-069587497108
+------formdata-undici-089375629061
 Content-Disposition: form-data; name="metadata"
 
-{"main_module":"functionsWorker-0.8713154013754113.js"}
-------formdata-undici-069587497108
-Content-Disposition: form-data; name="functionsWorker-0.8713154013754113.js"; filename="functionsWorker-0.8713154013754113.js"
+{"main_module":"functionsWorker-0.8162479251436789.js"}
+------formdata-undici-089375629061
+Content-Disposition: form-data; name="functionsWorker-0.8162479251436789.js"; filename="functionsWorker-0.8162479251436789.js"
 Content-Type: application/javascript+module
 
 var __defProp = Object.defineProperty;
@@ -102,13 +102,17 @@ function parseOwnerLinks(value) {
 }
 __name(parseOwnerLinks, "parseOwnerLinks");
 function readVouches(snapshot) {
-  const vouches = snapshot?.vouches;
-  if (!vouches || !Number.isSafeInteger(vouches.total) || vouches.total < 0 || !Array.isArray(vouches.leaderboard)) {
-    return null;
-  }
-  return vouches;
+  return readLeaderboard(snapshot, "vouches");
 }
 __name(readVouches, "readVouches");
+function readLeaderboard(snapshot, category) {
+  const leaderboard = snapshot?.[category];
+  if (!leaderboard || !Number.isSafeInteger(leaderboard.total) || leaderboard.total < 0 || !Array.isArray(leaderboard.leaderboard)) {
+    return null;
+  }
+  return leaderboard;
+}
+__name(readLeaderboard, "readLeaderboard");
 async function readJsonRequest(request, maxBytes = 1024 * 1024) {
   const contentType = (request.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
   if (contentType !== "application/json") {
@@ -151,7 +155,57 @@ async function readJsonRequest(request, maxBytes = 1024 * 1024) {
 __name(readJsonRequest, "readJsonRequest");
 
 // api/bot/stats.js
-async function onRequestGet({ env }) {
+function tierForRank(rank, total) {
+  if (!rank || total <= 0) return "Unranked";
+  const topCount = Math.max(1, Math.ceil(total * 0.05));
+  const highCount = Math.max(topCount, Math.ceil(total * 0.2));
+  const midCount = Math.max(highCount, Math.ceil(total * 0.5));
+  if (rank <= topCount) return "Top Tier";
+  if (rank <= highCount) return "High Tier";
+  if (rank <= midCount) return "Mid Tier";
+  return "Low Tier";
+}
+__name(tierForRank, "tierForRank");
+function getPublicMemberProfiles(snapshot, env) {
+  const enabled = new Set((env.PUBLIC_LEADERBOARD_CATEGORIES || "").split(",").map((category) => category.trim().toLowerCase()));
+  const profiles = /* @__PURE__ */ new Map();
+  for (const category of ["favor", "vouches"]) {
+    if (!enabled.has(category)) continue;
+    const leaderboard = readLeaderboard(snapshot, category);
+    if (!leaderboard) continue;
+    leaderboard.leaderboard.forEach((entry, index) => {
+      const profile = profiles.get(entry.userId) || {
+        userId: entry.userId,
+        username: entry.username,
+        avatarUrl: entry.avatarUrl
+      };
+      profile.username = entry.username;
+      profile.avatarUrl = entry.avatarUrl || profile.avatarUrl || null;
+      profile[category] = {
+        score: entry.score,
+        rank: index + 1,
+        ...category === "favor" ? { tier: tierForRank(index + 1, leaderboard.leaderboard.length) } : {}
+      };
+      profiles.set(entry.userId, profile);
+    });
+  }
+  return [...profiles.values()];
+}
+__name(getPublicMemberProfiles, "getPublicMemberProfiles");
+async function onRequestGet({ request, env }) {
+  const url = request ? new URL(request.url) : null;
+  const searchValues = url?.searchParams.getAll("search") || [];
+  const userIds = url?.searchParams.getAll("userId") || [];
+  if (searchValues.length > 1 || userIds.length > 1 || searchValues.length && userIds.length) {
+    return jsonResponse({ error: "Specify one search or userId value." }, 400);
+  }
+  const search = searchValues[0]?.trim() || "";
+  if (searchValues.length && (search.length < 2 || search.length > 64)) {
+    return jsonResponse({ error: "search must be between 2 and 64 characters." }, 400);
+  }
+  if (userIds.length && !/^\d{17,20}$/.test(userIds[0])) {
+    return jsonResponse({ error: "userId must be a valid Discord ID." }, 400);
+  }
   if (!hasKvBinding(env)) {
     return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
   }
@@ -163,6 +217,29 @@ async function onRequestGet({ env }) {
         unavailable: true,
         error: "Statistics are unavailable while the bot is offline."
       }, 503);
+    }
+    if (searchValues.length) {
+      const profiles = getPublicMemberProfiles(snapshot, env);
+      if (profiles.length === 0) {
+        return jsonResponse({
+          available: false,
+          message: "Member search is unavailable until a public leaderboard category is enabled."
+        });
+      }
+      const query = search.toLocaleLowerCase();
+      const results = profiles.filter((profile) => profile.username.toLocaleLowerCase().includes(query)).sort((left, right) => {
+        const leftStarts = left.username.toLocaleLowerCase().startsWith(query);
+        const rightStarts = right.username.toLocaleLowerCase().startsWith(query);
+        return Number(rightStarts) - Number(leftStarts) || left.username.localeCompare(right.username);
+      }).slice(0, 20).map(({ userId, username, avatarUrl }) => ({ userId, username, avatarUrl }));
+      return jsonResponse({ available: true, results });
+    }
+    if (userIds.length) {
+      const profile = getPublicMemberProfiles(snapshot, env).find((member) => member.userId === userIds[0]);
+      if (!profile) {
+        return jsonResponse({ available: false, message: "No matching member stats were found." }, 404);
+      }
+      return jsonResponse({ available: true, profile });
     }
     if (env.PUBLIC_STATS !== "true") {
       return jsonResponse({
@@ -221,6 +298,13 @@ function isAuthorized(request, secret) {
   return constantTimeEqual(provided, `Bearer ${secret}`);
 }
 __name(isAuthorized, "isAuthorized");
+function safeDiscordAvatarUrl(value) {
+  const safeUrl = safeHttpsUrl(value);
+  if (!safeUrl) return null;
+  const hostname = new URL(safeUrl).hostname.toLowerCase();
+  return ["cdn.discordapp.com", "media.discordapp.net"].includes(hostname) ? safeUrl : null;
+}
+__name(safeDiscordAvatarUrl, "safeDiscordAvatarUrl");
 function validatePayload(payload, timeoutMs, now = Date.now()) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   if (typeof payload.timestamp !== "number" || !Number.isSafeInteger(payload.timestamp) || payload.timestamp > now + 3e4 || now - payload.timestamp > timeoutMs || typeof payload.online !== "boolean") {
@@ -234,24 +318,25 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
   if (bot.latencyMs != null && (typeof bot.latencyMs !== "number" || !Number.isFinite(bot.latencyMs) || bot.latencyMs < 0)) {
     return null;
   }
-  let vouches = null;
-  if (payload.vouches != null) {
-    const entries = payload.vouches.leaderboard;
-    const total = payload.vouches.total;
+  function validateLeaderboard(value) {
+    if (value == null) return null;
+    const entries = value.leaderboard;
+    const total = value.total;
     if (!Array.isArray(entries) || entries.length > 5e3 || !Number.isSafeInteger(total) || total < 0) {
       return null;
     }
     const seenUserIds = /* @__PURE__ */ new Set();
     const leaderboard = [];
     for (const entry of entries) {
-      if (!entry || typeof entry.userId !== "string" || !/^\d{17,20}$/.test(entry.userId) || seenUserIds.has(entry.userId) || typeof entry.username !== "string" || entry.username.length > 100 || !Number.isSafeInteger(entry.score) || entry.score < 1) {
+      if (!entry || typeof entry.userId !== "string" || !/^\d{17,20}$/.test(entry.userId) || seenUserIds.has(entry.userId) || typeof entry.username !== "string" || entry.username.length > 100 || !Number.isSafeInteger(entry.score) || entry.score < 1 || entry.avatarUrl != null && !safeDiscordAvatarUrl(entry.avatarUrl)) {
         return null;
       }
       seenUserIds.add(entry.userId);
       leaderboard.push({
         userId: entry.userId,
         username: entry.username,
-        score: entry.score
+        score: entry.score,
+        avatarUrl: entry.avatarUrl == null ? null : safeDiscordAvatarUrl(entry.avatarUrl)
       });
     }
     const scoreTotal = leaderboard.reduce((sum, entry) => sum + entry.score, 0);
@@ -259,8 +344,12 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
     leaderboard.sort(
       (left, right) => right.score - left.score || left.username.localeCompare(right.username)
     );
-    vouches = { total, leaderboard };
+    return { total, leaderboard };
   }
+  __name(validateLeaderboard, "validateLeaderboard");
+  const favor = validateLeaderboard(payload.favor);
+  const vouches = validateLeaderboard(payload.vouches);
+  if (payload.favor != null && !favor || payload.vouches != null && !vouches) return null;
   return {
     timestamp: payload.timestamp,
     online: payload.online,
@@ -270,6 +359,7 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
       latencyMs: bot.latencyMs ?? null,
       uptimeSeconds: bot.uptimeSeconds
     },
+    favor,
     vouches
   };
 }
@@ -316,7 +406,7 @@ async function onRequestPost({ request, env }) {
 }
 __name(onRequestPost, "onRequestPost");
 
-// api/leaderboard/vouches.js
+// _lib/leaderboard.js
 function parseInteger(value, fallback) {
   const raw = value ?? String(fallback);
   if (typeof raw !== "string" || !/^\d+$/.test(raw)) return null;
@@ -324,7 +414,7 @@ function parseInteger(value, fallback) {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 __name(parseInteger, "parseInteger");
-async function onRequestGet3({ request, env }) {
+async function handleLeaderboard({ request, env }, category) {
   if (!hasKvBinding(env)) {
     return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
   }
@@ -340,7 +430,7 @@ async function onRequestGet3({ request, env }) {
   if (limit === null || limit < 1 || limit > 50) {
     return jsonResponse({ error: "limit must be between 1 and 50." }, 400);
   }
-  if (!(env.PUBLIC_LEADERBOARD_CATEGORIES || "").split(",").map((category) => category.trim().toLowerCase()).includes("vouches")) {
+  if (!(env.PUBLIC_LEADERBOARD_CATEGORIES || "").split(",").map((value) => value.trim().toLowerCase()).includes(category)) {
     return jsonResponse({ error: "This leaderboard category is not enabled." }, 404);
   }
   try {
@@ -352,26 +442,26 @@ async function onRequestGet3({ request, env }) {
         error: "The leaderboard is unavailable while the bot is offline."
       }, 503);
     }
-    const vouches = readVouches(snapshot);
-    if (!vouches) {
+    const leaderboard = readLeaderboard(snapshot, category);
+    if (!leaderboard) {
       return jsonResponse({
         unavailable: true,
-        error: "Public vouch data has not been enabled or synced."
+        error: `Public ${category} data has not been enabled or synced.`
       }, 503);
     }
-    const total = vouches.leaderboard.length;
+    const total = leaderboard.leaderboard.length;
     const pages = Math.ceil(total / limit);
     const start = (page - 1) * limit;
     return jsonResponse({
-      category: "vouches",
+      category,
       page,
       limit,
       total,
       pages,
-      items: vouches.leaderboard.slice(start, start + limit).map((entry, index) => ({
+      items: leaderboard.leaderboard.slice(start, start + limit).map((entry, index) => ({
         rank: start + index + 1,
         ...entry,
-        avatarUrl: null
+        avatarUrl: entry.avatarUrl ?? null
       }))
     });
   } catch (error) {
@@ -379,16 +469,28 @@ async function onRequestGet3({ request, env }) {
     return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
   }
 }
+__name(handleLeaderboard, "handleLeaderboard");
+
+// api/leaderboard/favor.js
+function onRequestGet3(context) {
+  return handleLeaderboard(context, "favor");
+}
 __name(onRequestGet3, "onRequestGet");
 
-// api/health.js
-async function onRequestGet4() {
-  return jsonResponse({ available: true, checkedAt: (/* @__PURE__ */ new Date()).toISOString() });
+// api/leaderboard/vouches.js
+function onRequestGet4(context) {
+  return handleLeaderboard(context, "vouches");
 }
 __name(onRequestGet4, "onRequestGet");
 
+// api/health.js
+async function onRequestGet5() {
+  return jsonResponse({ available: true, checkedAt: (/* @__PURE__ */ new Date()).toISOString() });
+}
+__name(onRequestGet5, "onRequestGet");
+
 // api/owner.js
-async function onRequestGet5({ env }) {
+async function onRequestGet6({ env }) {
   try {
     return jsonResponse({
       username: env.OWNER_USERNAME || null,
@@ -402,16 +504,16 @@ async function onRequestGet5({ env }) {
     return jsonResponse({ error: "Owner profile configuration is invalid." }, 500);
   }
 }
-__name(onRequestGet5, "onRequestGet");
+__name(onRequestGet6, "onRequestGet");
 
 // api/site-config.js
-async function onRequestGet6({ env }) {
+async function onRequestGet7({ env }) {
   return jsonResponse({
     supportUrl: safeHttpUrl(env.SUPPORT_URL),
     discordInviteUrl: safeHttpUrl(env.DISCORD_INVITE_URL)
   });
 }
-__name(onRequestGet6, "onRequestGet");
+__name(onRequestGet7, "onRequestGet");
 
 // api/_middleware.js
 async function onRequest({ request, env, next }) {
@@ -452,7 +554,7 @@ async function onRequest({ request, env, next }) {
 }
 __name(onRequest, "onRequest");
 
-// ../.wrangler/tmp/pages-1iz4hq/functionsRoutes-0.47615848617617507.mjs
+// ../.wrangler/tmp/pages-ylaH9Q/functionsRoutes-0.4873144752034243.mjs
 var routes = [
   {
     routePath: "/api/bot/stats",
@@ -476,32 +578,39 @@ var routes = [
     modules: [onRequestPost]
   },
   {
-    routePath: "/api/leaderboard/vouches",
+    routePath: "/api/leaderboard/favor",
     mountPath: "/api/leaderboard",
     method: "GET",
     middlewares: [],
     modules: [onRequestGet3]
   },
   {
-    routePath: "/api/health",
-    mountPath: "/api",
+    routePath: "/api/leaderboard/vouches",
+    mountPath: "/api/leaderboard",
     method: "GET",
     middlewares: [],
     modules: [onRequestGet4]
   },
   {
-    routePath: "/api/owner",
+    routePath: "/api/health",
     mountPath: "/api",
     method: "GET",
     middlewares: [],
     modules: [onRequestGet5]
   },
   {
-    routePath: "/api/site-config",
+    routePath: "/api/owner",
     mountPath: "/api",
     method: "GET",
     middlewares: [],
     modules: [onRequestGet6]
+  },
+  {
+    routePath: "/api/site-config",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet7]
   },
   {
     routePath: "/api",
@@ -977,4 +1086,4 @@ export {
   pages_template_worker_default as default
 };
 
-------formdata-undici-069587497108--
+------formdata-undici-089375629061--

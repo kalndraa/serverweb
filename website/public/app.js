@@ -238,22 +238,136 @@ async function renderStatistics() {
     return;
   }
 
-  appRoot.innerHTML = '<section class="page"><p class="loading">Gathering current statistics…</p></section>';
-  try {
-    const result = await requestJson('/api/bot/stats');
-    if (!result.available) {
-      appRoot.innerHTML = `<section class="page"><header class="section-heading"><p class="eyebrow">A small glimpse</p><h1>Statistics</h1></header><div class="glass-card notice-card"><strong>Not configured yet</strong>${escapeHtml(result.message)}</div></section>`;
+  const params = new URLSearchParams(window.location.search);
+  const selectedId = params.get('userId') || '';
+  const initialSearch = params.get('search') || '';
+  appRoot.innerHTML = `
+    <section class="page">
+      <header class="section-heading"><p class="eyebrow">Member profile</p><h1>Statistics</h1><p>Search a member by name, then select a match to view their profile stats.</p></header>
+      <label class="member-search-label" for="member-search">Member name</label>
+      <input id="member-search" class="member-search" type="search" minlength="2" maxlength="64" autocomplete="off" placeholder="Type at least 2 characters" value="${escapeHtml(initialSearch)}">
+      <p class="member-search-hint">Matches use the currently enabled bot-synced leaderboard data.</p>
+      <div id="member-search-results" class="member-results" aria-live="polite"></div>
+      <div id="member-stats-profile"></div>
+    </section>`;
+
+  const input = appRoot.querySelector('#member-search');
+  const results = appRoot.querySelector('#member-search-results');
+  const profileContainer = appRoot.querySelector('#member-stats-profile');
+  let searchSequence = 0;
+  let searchTimer;
+  let selectedProfileActive = Boolean(selectedId);
+
+  const showSearchMessage = message => {
+    results.innerHTML = `<div class="glass-card notice-card">${escapeHtml(message)}</div>`;
+  };
+  const searchMembers = async query => {
+    const sequence = ++searchSequence;
+    if (query.length < 2) {
+      showSearchMessage('Enter at least 2 characters to search for a member.');
       return;
     }
-    appRoot.innerHTML = `
-      <section class="page">
-        <header class="section-heading"><p class="eyebrow">A small glimpse</p><h1>Statistics</h1></header>
-        <div class="stats-grid">
-          <article class="glass-card stat-card"><p>Community vouches</p><strong>${Number(result.stats.vouches).toLocaleString()}</strong></article>
+
+    results.innerHTML = '<p class="loading">Searching member names…</p>';
+    try {
+      const response = await requestJson(`/api/bot/stats?search=${encodeURIComponent(query)}`);
+      if (sequence !== searchSequence || !input.isConnected) return;
+      if (!response.available) {
+        showSearchMessage(response.message || 'Member search is currently unavailable.');
+        return;
+      }
+      if (!response.results.length) {
+        showSearchMessage('No matching members were found.');
+        return;
+      }
+      results.innerHTML = `<div class="member-result-list">${response.results.map(member => `
+        <button class="member-result" type="button" data-member-id="${escapeHtml(member.userId)}" aria-label="View stats for ${escapeHtml(member.username)}">
+          <span class="avatar member-result-avatar" aria-hidden="true">${member.avatarUrl
+            ? `<img src="${escapeHtml(member.avatarUrl)}" alt="" loading="lazy" decoding="async" data-fallback="${escapeHtml((member.username || '?').slice(0, 1).toUpperCase())}">`
+            : escapeHtml((member.username || '?').slice(0, 1).toUpperCase())}</span>
+          <span class="member-result-copy"><strong>${escapeHtml(member.username)}</strong><small>View member stats</small></span>
+          <span class="member-result-arrow" aria-hidden="true">→</span>
+        </button>`).join('')}</div>`;
+      results.querySelectorAll('.member-result-avatar img').forEach(image => {
+        image.addEventListener('error', () => {
+          image.parentElement.textContent = image.dataset.fallback || '?';
+        }, { once: true });
+      });
+      results.querySelectorAll('[data-member-id]').forEach(button => {
+        button.addEventListener('click', () => {
+          const nextParams = new URLSearchParams({ userId: button.dataset.memberId });
+          if (input.value.trim()) nextParams.set('search', input.value.trim());
+          history.pushState({}, '', `/statistics?${nextParams}`);
+          renderStatistics();
+        });
+      });
+    } catch (error) {
+      if (sequence === searchSequence && input.isConnected) {
+        showSearchMessage(error.message);
+      }
+    }
+  };
+
+  input.addEventListener('input', () => {
+    const query = input.value.trim();
+    const nextParams = new URLSearchParams();
+    if (query) nextParams.set('search', query);
+    const queryString = nextParams.toString();
+    history.replaceState({}, '', `/statistics${queryString ? `?${queryString}` : ''}`);
+    selectedProfileActive = false;
+    searchSequence += 1;
+    profileContainer.replaceChildren();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => searchMembers(query), 220);
+  });
+
+  const renderProfile = profile => {
+    const metrics = [];
+    if (profile.favor) {
+      metrics.push(
+        ['Favor', Number(profile.favor.score).toLocaleString()],
+        ['Favor rank', `#${profile.favor.rank}`],
+        ['Tier', profile.favor.tier]
+      );
+    }
+    if (profile.vouches) {
+      metrics.push(
+        ['Vouches', Number(profile.vouches.score).toLocaleString()],
+        ['Vouch rank', `#${profile.vouches.rank}`]
+      );
+    }
+    const initial = (profile.username || '?').slice(0, 1).toUpperCase();
+    profileContainer.innerHTML = `
+      <article class="glass-card member-profile">
+        <div class="member-profile-heading">
+          <span class="avatar member-profile-avatar" aria-hidden="true">${profile.avatarUrl
+            ? `<img src="${escapeHtml(profile.avatarUrl)}" alt="" data-fallback="${escapeHtml(initial)}">`
+            : escapeHtml(initial)}</span>
+          <div class="profile-copy"><h2>${escapeHtml(profile.username)}</h2><p>Member profile</p></div>
         </div>
-      </section>`;
-  } catch (error) {
-    appRoot.innerHTML = renderUnavailable('Statistics', error.message);
+        ${metrics.length
+          ? `<div class="stats-grid member-profile-stats">${metrics.map(([label, value]) => `<article class="glass-card stat-card"><p>${escapeHtml(label)}</p><strong>${escapeHtml(value)}</strong></article>`).join('')}</div>`
+          : '<div class="notice-card">No public member statistics are available.</div>'}
+      </article>`;
+    const image = profileContainer.querySelector('.member-profile-avatar img');
+    image?.addEventListener('error', () => {
+      image.parentElement.textContent = image.dataset.fallback || '?';
+    }, { once: true });
+  };
+
+  if (initialSearch) searchMembers(initialSearch.trim());
+  else showSearchMessage('Enter at least 2 characters to search for a member.');
+
+  if (selectedId) {
+    profileContainer.innerHTML = '<p class="loading">Loading member profile…</p>';
+    try {
+      const response = await requestJson(`/api/bot/stats?userId=${encodeURIComponent(selectedId)}`);
+      if (selectedProfileActive && input.isConnected) renderProfile(response.profile);
+    } catch (error) {
+      if (selectedProfileActive && input.isConnected) {
+        profileContainer.innerHTML = `<div class="glass-card notice-card"><strong>Member stats unavailable</strong>${escapeHtml(error.message)}</div>`;
+      }
+    }
   }
 }
 
