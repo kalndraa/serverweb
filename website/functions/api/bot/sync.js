@@ -24,6 +24,15 @@ function isAuthorized(request, secret) {
   return constantTimeEqual(provided, `Bearer ${secret}`);
 }
 
+function safeDiscordAvatarUrl(value) {
+  const safeUrl = safeHttpsUrl(value);
+  if (!safeUrl) return null;
+  const hostname = new URL(safeUrl).hostname.toLowerCase();
+  return ['cdn.discordapp.com', 'media.discordapp.net'].includes(hostname)
+    ? safeUrl
+    : null;
+}
+
 function validatePayload(payload, timeoutMs, now = Date.now()) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   if (
@@ -84,7 +93,8 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
         typeof entry.username !== 'string' ||
         entry.username.length > 100 ||
         !Number.isSafeInteger(entry.score) ||
-        entry.score < 1
+        entry.score < 1 ||
+        (entry.avatarUrl != null && !safeDiscordAvatarUrl(entry.avatarUrl))
       ) {
         return null;
       }
@@ -92,7 +102,8 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
       leaderboard.push({
         userId: entry.userId,
         username: entry.username,
-        score: entry.score
+        score: entry.score,
+        avatarUrl: entry.avatarUrl == null ? null : safeDiscordAvatarUrl(entry.avatarUrl)
       });
     }
 

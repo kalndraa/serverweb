@@ -67,7 +67,7 @@ export async function handleLeaderboard({ request, env }, category) {
       items: leaderboard.leaderboard.slice(start, start + limit).map((entry, index) => ({
         rank: start + index + 1,
         ...entry,
-        avatarUrl: null
+        avatarUrl: entry.avatarUrl ?? null
       }))
     });
   } catch (error) {

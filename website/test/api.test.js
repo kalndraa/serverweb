@@ -56,7 +56,12 @@ function makeSyncPayload(overrides = {}) {
     favor: {
       total: 26,
       leaderboard: [
-        { userId: '100000000000000003', username: 'Star', score: 20 },
+        {
+          userId: '100000000000000003',
+          username: 'Star',
+          score: 20,
+          avatarUrl: 'https://cdn.discordapp.com/avatars/100000000000000003/avatar.png'
+        },
         { userId: '100000000000000004', username: 'Glimmer', score: 6 }
       ]
     },
@@ -215,6 +220,23 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   });
   assert.equal(invalidFavor.status, 400);
 
+  const unsafeAvatar = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(makeSyncPayload({
+        favor: {
+          total: 26,
+          leaderboard: makeSyncPayload().favor.leaderboard.map((entry, index) =>
+            index === 0 ? { ...entry, avatarUrl: 'https://evil.example/avatar.png' } : entry
+          )
+        }
+      }))
+    }),
+    env: baseEnv
+  });
+  assert.equal(unsafeAvatar.status, 400);
+
   const noKv = await postSync({
     request: makeRequest('/api/bot/sync', {
       method: 'POST',
@@ -239,7 +261,8 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   const stored = kv.values.get('latest');
   assert.deepEqual(Object.keys(stored).sort(), ['bot', 'favor', 'online', 'timestamp', 'vouches']);
   assert.equal(stored.bot.username, 'Example Bot');
-  assert.deepEqual(stored.favor, payload.favor);
+  assert.equal(stored.favor.leaderboard[0].avatarUrl, payload.favor.leaderboard[0].avatarUrl);
+  assert.equal(stored.favor.leaderboard[1].avatarUrl, null);
   assert.equal('intro' in stored, false);
 
   const replay = await postSync({
@@ -318,6 +341,10 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.equal(favorPage.pages, 2);
   assert.equal(favorPage.items[0].username, 'Star');
   assert.equal(favorPage.items[0].score, 20);
+  assert.equal(
+    favorPage.items[0].avatarUrl,
+    'https://cdn.discordapp.com/avatars/100000000000000003/avatar.png'
+  );
   assert.equal((await getFavorLeaderboard({
     request: makeRequest('/api/leaderboard/favor?page=1&page=2'),
     env: enabledEnv

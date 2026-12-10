@@ -80,7 +80,7 @@ The tests call each Pages Function directly with a test-only KV binding and veri
 
 CORS is enforced by `functions/api/_middleware.js`; origins must exactly match `CORS_ORIGINS`. Consider adding a Cloudflare rate-limiting rule for `/api/*` (120 requests per minute, matching the prior server limit) in the zone's WAF settings.
 
-The bot's `autoStaff` message and voice fields describe staff-candidate activity, not community-wide totals, so they are not published. Member avatar URLs are absent from the source JSON, therefore leaderboard entries use initials rather than invented/stale avatars. Favor and vouch sync are disabled by default.
+The bot's `autoStaff` message and voice fields describe staff-candidate activity, not community-wide totals, so they are not published. When cached by the bot, Discord member avatars are shared from Discord's CDN; missing or unavailable avatars fall back to initials. Favor and vouch sync are disabled by default.
 
 ## Termux bot integration
 

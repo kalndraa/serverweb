@@ -65,9 +65,11 @@ function closeMobileNav() {
 function renderHome() {
   return `
     <section class="page hero">
-      <div class="hero-emblem" aria-hidden="true">✦</div>
+      <div class="hero-emblem" aria-hidden="true">
+        <img src="/assets/misthaven-flower.png" alt="">
+      </div>
       <p class="eyebrow">A quiet home for the curious</p>
-      <h1>MISTHAVEN</h1>
+      <h1 class="hero-title"><span class="sr-only">Misthaven</span><img src="/assets/misthaven-wordmark.png" alt=""></h1>
       <p class="hero-subtitle">Find your place beyond the veil.</p>
       <div class="hero-actions">
         <button class="button button-primary" id="support-link" type="button" disabled title="Support destination is not configured">Support · not configured</button>
@@ -168,7 +170,9 @@ async function renderLeaderboard() {
     const rows = result?.items.map(item => `
       <div class="leader-row">
         <span class="rank">${item.rank}</span>
-        <span class="leader-identity"><span class="avatar" aria-hidden="true">${escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(item.username)}</span></span>
+        <span class="leader-identity"><span class="avatar leader-avatar" aria-hidden="true">${item.avatarUrl
+          ? `<img src="${escapeHtml(item.avatarUrl)}" alt="" loading="lazy" decoding="async" data-fallback="${escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}">`
+          : escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(item.username)}</span></span>
         <span class="leader-score">${category === 'favor'
           ? `${Number(item.score).toLocaleString()} Favor`
           : `${item.score} vouch${item.score === 1 ? '' : 'es'}`}</span>
@@ -199,6 +203,11 @@ async function renderLeaderboard() {
         ${content}
       </section>`;
 
+    appRoot.querySelectorAll('.leader-avatar img').forEach(image => {
+      image.addEventListener('error', () => {
+        image.parentElement.textContent = image.dataset.fallback || '?';
+      }, { once: true });
+    });
     appRoot.querySelector('#leaderboard-category').addEventListener('change', event => {
       const nextCategory = event.target.value;
       history.pushState({}, '', `/leaderboard?category=${nextCategory}`);
@@ -324,22 +333,33 @@ async function refreshStatus() {
 
 function createFloatingSymbols() {
   const field = document.querySelector('.symbol-field');
-  const symbols = ['✧', '☾', '♱', '✦', '◇', '⋆', '☽', '✴', '♢', '✣'];
+  const symbols = [
+    '☾', '☽', '★', '☆', '✦', '✧', '✶', '✷', '✵', '⛧', '⛤', '⛥',
+    '†', '‡', '✝', '✞', '✟', '♱', '♰', '☩', '☦', '☨', '✛', '✠',
+    '☼', '☀', '☉', '☪', '◐', '◑', '◒', '◓', '♡', '♥', 'ღ', '❦',
+    '❧', 'ꨄ', '୨୧', '𖹭', '☥', '⚚', '⚝', '⚜', '⚕', '∞', '⊙', '◎',
+    '◉', '○', '●', '༺', '༻', '۞', '⊕', '⊗', '⊛', '⊙', '666', '☠',
+    '♡', '♆', '♇', '⚰', '⚱', '⛓', '⚔', '⚖', '☯', '⚘', '❀', '❁',
+    '✿', '❋', '❈', '❉', '❊'
+  ];
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  symbols.forEach((symbol, index) => {
+  symbols.forEach(symbol => {
     const element = document.createElement('span');
     element.className = 'float-symbol';
-    element.textContent = symbol;
-    element.style.left = `${8 + ((index * 37) % 86)}%`;
-    element.style.top = `${7 + ((index * 29) % 84)}%`;
-    element.style.fontSize = `${12 + ((index * 7) % 14)}px`;
-    element.style.opacity = `${0.28 + ((index * 13) % 5) * 0.1}`;
-    element.style.setProperty('--duration', `${11 + index * 1.7}s`);
-    element.style.setProperty('--delay', `${-index * 1.4}s`);
-    element.style.setProperty('--x', `${(index % 2 ? 10 : -10)}px`);
-    element.style.setProperty('--y', `${(index % 3 ? -18 : 15)}px`);
-    element.style.setProperty('--rotation', `${index * 17}deg`);
-    if (reducedMotion) element.style.animation = 'none';
+    element.textContent = symbol === '666' ? symbol : `${symbol}\uFE0E`;
+    element.style.left = `${3 + Math.random() * 94}%`;
+    element.style.fontSize = `${13 + Math.random() * 27}px`;
+    element.style.setProperty('--duration', `${20 + Math.random() * 22}s`);
+    element.style.setProperty('--delay', `${-Math.random() * 42}s`);
+    element.style.setProperty('--drift', `${Math.random() * 180 - 90}px`);
+    element.style.setProperty('--rotation', `${Math.random() * 100 - 50}deg`);
+    element.style.setProperty('--particle-opacity', `${0.08 + Math.random() * 0.15}`);
+    if (reducedMotion) {
+      element.style.top = `${Math.random() * 92}%`;
+      element.style.bottom = 'auto';
+      element.style.opacity = '0.12';
+      element.style.animation = 'none';
+    }
     field.append(element);
   });
 }
