@@ -9,7 +9,7 @@ id = "c09e7a4d5bc041c6a7ef601ede09b479"
 
 # Production variables
 [vars]
-BOT_HEARTBEAT_TIMEOUT_MS = "90000"
+BOT_HEARTBEAT_TIMEOUT_MS = "240000"
 PUBLIC_STATS = "true"
 PUBLIC_LEADERBOARD_CATEGORIES = "favor,vouches"
 CORS_ORIGINS = "https://misthaven.pages.dev"
@@ -31,7 +31,7 @@ id = "c09e7a4d5bc041c6a7ef601ede09b479"
 
 # Preview variables
 [env.preview.vars]
-BOT_HEARTBEAT_TIMEOUT_MS = "90000"
+BOT_HEARTBEAT_TIMEOUT_MS = "240000"
 PUBLIC_STATS = "true"
 PUBLIC_LEADERBOARD_CATEGORIES = "favor,vouches"
 CORS_ORIGINS = "https://misthaven.pages.dev"
