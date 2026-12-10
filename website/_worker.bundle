@@ -1,9 +1,9 @@
-------formdata-undici-063198272887
+------formdata-undici-084970618034
 Content-Disposition: form-data; name="metadata"
 
-{"main_module":"functionsWorker-0.3617995428189098.js"}
-------formdata-undici-063198272887
-Content-Disposition: form-data; name="functionsWorker-0.3617995428189098.js"; filename="functionsWorker-0.3617995428189098.js"
+{"main_module":"functionsWorker-0.3407238260502219.js"}
+------formdata-undici-084970618034
+Content-Disposition: form-data; name="functionsWorker-0.3407238260502219.js"; filename="functionsWorker-0.3407238260502219.js"
 Content-Type: application/javascript+module
 
 var __defProp = Object.defineProperty;
@@ -55,6 +55,7 @@ function heartbeatStatus(snapshot, timeoutMs, now = Date.now()) {
   return {
     online: true,
     lastHeartbeatAt,
+    registeredHumanMembers: Number.isSafeInteger(snapshot.registeredHumanMembers) && snapshot.registeredHumanMembers >= 0 ? snapshot.registeredHumanMembers : null,
     username: typeof sourceBot.username === "string" ? sourceBot.username : null,
     avatarUrl,
     latencyMs: typeof sourceBot.latencyMs === "number" && Number.isFinite(sourceBot.latencyMs) && sourceBot.latencyMs >= 0 ? sourceBot.latencyMs : null,
@@ -327,6 +328,9 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
   if (typeof payload.timestamp !== "number" || !Number.isSafeInteger(payload.timestamp) || payload.timestamp > now + 3e4 || now - payload.timestamp > timeoutMs || typeof payload.online !== "boolean") {
     return null;
   }
+  if (payload.registeredHumanMembers != null && (!Number.isSafeInteger(payload.registeredHumanMembers) || payload.registeredHumanMembers < 0)) {
+    return null;
+  }
   const bot = payload.bot;
   if (!bot || typeof bot !== "object" || typeof bot.username !== "string" || bot.username.trim().length === 0 || bot.username.length > 100 || typeof bot.uptimeSeconds !== "number" || !Number.isFinite(bot.uptimeSeconds) || bot.uptimeSeconds < 0) {
     return null;
@@ -371,6 +375,7 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
   return {
     timestamp: payload.timestamp,
     online: payload.online,
+    registeredHumanMembers: payload.registeredHumanMembers ?? null,
     bot: {
       username: bot.username,
       avatarUrl: safeHttpsUrl(bot.avatarUrl),
@@ -572,7 +577,7 @@ async function onRequest({ request, env, next }) {
 }
 __name(onRequest, "onRequest");
 
-// ../.wrangler/tmp/pages-24OSi9/functionsRoutes-0.6316600927293338.mjs
+// ../.wrangler/tmp/pages-WrxP8P/functionsRoutes-0.36622933358180754.mjs
 var routes = [
   {
     routePath: "/api/bot/stats",
@@ -1104,4 +1109,4 @@ export {
   pages_template_worker_default as default
 };
 
-------formdata-undici-063198272887--
+------formdata-undici-084970618034--

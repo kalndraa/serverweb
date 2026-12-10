@@ -44,6 +44,13 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
   ) {
     return null;
   }
+  if (
+    payload.registeredHumanMembers != null &&
+    (!Number.isSafeInteger(payload.registeredHumanMembers) ||
+      payload.registeredHumanMembers < 0)
+  ) {
+    return null;
+  }
 
   const bot = payload.bot;
   if (
@@ -128,6 +135,7 @@ function validatePayload(payload, timeoutMs, now = Date.now()) {
   return {
     timestamp: payload.timestamp,
     online: payload.online,
+    registeredHumanMembers: payload.registeredHumanMembers ?? null,
     bot: {
       username: bot.username,
       avatarUrl: safeHttpsUrl(bot.avatarUrl),

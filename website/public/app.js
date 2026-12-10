@@ -43,6 +43,11 @@ function formatDuration(seconds) {
   return days ? `${days}d ${hours}h` : `${hours}h ${minutes}m`;
 }
 
+function formatMemberCount(status) {
+  const count = status?.registeredHumanMembers;
+  return Number.isSafeInteger(count) && count >= 0 ? count.toLocaleString() : '—';
+}
+
 function formatLatency(value) {
   return Number.isFinite(value) && value >= 0 ? `${Math.round(value)} ms` : '—';
 }
@@ -69,6 +74,7 @@ function closeMobileNav() {
 }
 
 function renderHome() {
+  const memberCount = state.botOnline ? formatMemberCount(state.status) : '—';
   return `
     <section class="page hero">
       <div class="hero-emblem" aria-hidden="true">
@@ -81,6 +87,11 @@ function renderHome() {
         <button class="button button-primary" id="support-link" type="button" disabled title="Support destination is not configured">Support · not configured</button>
         <button class="button" id="invite-link" type="button" disabled title="Discord invitation is not configured">Join community · not configured</button>
         <a class="button button-quiet" href="/owner" data-link>Contact owner <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="home-member-stat glass-card" aria-label="Registered human members in Misthaven">
+        <strong id="registered-human-members">${memberCount}</strong>
+        <span>Members</span>
+        <small>registered humans</small>
       </div>
       <p class="hero-note">A community shaped by the people who call it home.</p>
     </section>`;
@@ -181,7 +192,7 @@ async function renderLeaderboard() {
           : escapeHtml((item.nickname || item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(memberLabel(item))}</span></span>
         <span class="leader-score">${category === 'favor'
           ? `${Number(item.score).toLocaleString()} Favor`
-          : `${item.score} vouch${item.score === 1 ? '' : 'es'}`}</span>
+          : `${Number(item.score).toLocaleString()} Staff Points`}</span>
       </div>`).join('');
     const content = error
       ? `<div class="glass-card notice-card"><strong>Leaderboard unavailable</strong>${escapeHtml(error)}</div>`
@@ -203,7 +214,7 @@ async function renderLeaderboard() {
         <div class="toolbar"><label for="leaderboard-category">Category
           <select id="leaderboard-category">
             <option value="favor" ${category === 'favor' ? 'selected' : ''}>Favor</option>
-            <option value="vouches" ${category === 'vouches' ? 'selected' : ''}>Vouches</option>
+            <option value="vouches" ${category === 'vouches' ? 'selected' : ''}>Staff</option>
           </select>
         </label>${result ? `<span class="status-label">${result.total} entr${result.total === 1 ? 'y' : 'ies'}</span>` : ''}</div>
         ${content}
@@ -338,8 +349,8 @@ async function renderStatistics() {
     }
     if (profile.vouches) {
       metrics.push(
-        ['Vouches', Number(profile.vouches.score).toLocaleString()],
-        ['Vouch rank', `#${profile.vouches.rank}`]
+        ['Staff Points', Number(profile.vouches.score).toLocaleString()],
+        ['Staff rank', `#${profile.vouches.rank}`]
       );
     }
     const initial = (profile.nickname || profile.username || '?').slice(0, 1).toUpperCase();
@@ -438,6 +449,11 @@ async function refreshStatus() {
       state.status = null;
       state.botOnline = false;
     }
+  }
+
+  const memberCount = document.querySelector('#registered-human-members');
+  if (memberCount) {
+    memberCount.textContent = state.botOnline ? formatMemberCount(state.status) : '—';
   }
 
   updateNavigation();

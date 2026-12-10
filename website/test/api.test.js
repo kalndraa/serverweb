@@ -47,6 +47,7 @@ function makeSyncPayload(overrides = {}) {
   return {
     timestamp: Date.now(),
     online: true,
+    registeredHumanMembers: 123,
     bot: {
       username: 'Example Bot',
       avatarUrl: 'https://cdn.discordapp.com/avatars/123/avatar.png',
@@ -221,6 +222,16 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   });
   assert.equal(invalidFavor.status, 400);
 
+  const invalidMemberCount = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(makeSyncPayload({ registeredHumanMembers: -1 }))
+    }),
+    env: baseEnv
+  });
+  assert.equal(invalidMemberCount.status, 400);
+
   const invalidNickname = await postSync({
     request: makeRequest('/api/bot/sync', {
       method: 'POST',
@@ -277,7 +288,15 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   assert.equal(syncResponse.status, 202);
   assert.equal(kv.lastExpirationTtl, 150);
   const stored = kv.values.get('latest');
-  assert.deepEqual(Object.keys(stored).sort(), ['bot', 'favor', 'online', 'timestamp', 'vouches']);
+  assert.deepEqual(Object.keys(stored).sort(), [
+    'bot',
+    'favor',
+    'online',
+    'registeredHumanMembers',
+    'timestamp',
+    'vouches'
+  ]);
+  assert.equal(stored.registeredHumanMembers, 123);
   assert.equal(stored.bot.username, 'Example Bot');
   assert.equal(stored.favor.leaderboard[0].avatarUrl, payload.favor.leaderboard[0].avatarUrl);
   assert.equal(stored.favor.leaderboard[0].nickname, 'Starry');
@@ -299,6 +318,7 @@ test('bot sync authenticates, validates, stores in KV, and preserves API contrac
   const status = await responseJson(statusResponse);
   assert.equal(status.online, true);
   assert.equal(status.username, 'Example Bot');
+  assert.equal(status.registeredHumanMembers, 123);
   assert.equal(status.latencyMs, 42);
   assert.equal(status.uptimeSeconds, 120);
 

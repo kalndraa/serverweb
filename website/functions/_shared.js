@@ -55,6 +55,11 @@ export function heartbeatStatus(snapshot, timeoutMs, now = Date.now()) {
   return {
     online: true,
     lastHeartbeatAt,
+    registeredHumanMembers:
+      Number.isSafeInteger(snapshot.registeredHumanMembers) &&
+      snapshot.registeredHumanMembers >= 0
+        ? snapshot.registeredHumanMembers
+        : null,
     username: typeof sourceBot.username === 'string' ? sourceBot.username : null,
     avatarUrl,
     latencyMs:
