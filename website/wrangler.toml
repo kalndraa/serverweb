@@ -1,3 +1,11 @@
 name = "misthaven"
 compatibility_date = "2026-12-10"
 pages_build_output_dir = "./public"
+
+[[kv_namespaces]]
+binding = "BOT_STATUS"
+id = "c09e7a4d5bc041c6a7ef601ede09b479"
+
+[[env.preview.kv_namespaces]]
+binding = "BOT_STATUS"
+id = "c09e7a4d5bc041c6a7ef601ede09b479"
