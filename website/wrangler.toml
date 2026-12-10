@@ -2,10 +2,52 @@ name = "misthaven"
 compatibility_date = "2026-12-10"
 pages_build_output_dir = "./public"
 
+# Production KV
 [[kv_namespaces]]
 binding = "BOT_STATUS"
 id = "c09e7a4d5bc041c6a7ef601ede09b479"
 
+# Production variables
+[vars]
+BOT_HEARTBEAT_TIMEOUT_MS = "90000"
+PUBLIC_STATS = "true"
+PUBLIC_LEADERBOARD_CATEGORIES = "favor,vouches"
+CORS_ORIGINS = "https://misthaven.pages.dev"
+
+SUPPORT_URL = "https://saweria.co/199fps"
+DISCORD_INVITE_URL = "https://discord.gg/Cs8vqjEX59"
+
+OWNER_USERNAME = "199fps"
+OWNER_DISPLAY_NAME = "kani"
+OWNER_BIO = "Hi kids."
+OWNER_DISCORD_ID = "635137762021998605"
+OWNER_AVATAR_URL = "https://i.pinimg.com/736x/14/3f/9b/143f9ba4d22fea14110deac3a22f3840.jpg"
+OWNER_LINKS_JSON = '[
+  {"label":"Discord","url":"https://discord.com/users/635137762021998605"},
+  {"label":"TikTok","url":"https://tiktok.com/@399fps"}
+]'
+
+# Preview KV
 [[env.preview.kv_namespaces]]
 binding = "BOT_STATUS"
 id = "c09e7a4d5bc041c6a7ef601ede09b479"
+
+# Preview variables
+[vars]
+BOT_HEARTBEAT_TIMEOUT_MS = "90000"
+PUBLIC_STATS = "true"
+PUBLIC_LEADERBOARD_CATEGORIES = "favor,vouches"
+CORS_ORIGINS = "https://misthaven.pages.dev"
+
+SUPPORT_URL = "https://saweria.co/199fps"
+DISCORD_INVITE_URL = "https://discord.gg/Cs8vqjEX59"
+
+OWNER_USERNAME = "199fps"
+OWNER_DISPLAY_NAME = "kani"
+OWNER_BIO = "Hi kids."
+OWNER_DISCORD_ID = "635137762021998605"
+OWNER_AVATAR_URL = "https://i.pinimg.com/736x/14/3f/9b/143f9ba4d22fea14110deac3a22f3840.jpg"
+OWNER_LINKS_JSON = '[
+  {"label":"Discord","url":"https://discord.com/users/635137762021998605"},
+  {"label":"TikTok","url":"https://tiktok.com/@399fps"}
+]'
