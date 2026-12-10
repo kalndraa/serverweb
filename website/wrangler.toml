@@ -22,10 +22,7 @@ OWNER_DISPLAY_NAME = "kani"
 OWNER_BIO = "Hi kids."
 OWNER_DISCORD_ID = "635137762021998605"
 OWNER_AVATAR_URL = "https://i.pinimg.com/736x/14/3f/9b/143f9ba4d22fea14110deac3a22f3840.jpg"
-OWNER_LINKS_JSON = '[
-  {"label":"Discord","url":"https://discord.com/users/635137762021998605"},
-  {"label":"TikTok","url":"https://tiktok.com/@399fps"}
-]'
+OWNER_LINKS_JSON = '[{"label":"Discord","url":"https://discord.com/users/635137762021998605"},{"label":"TikTok","url":"https://tiktok.com/@399fps"}]'
 
 # Preview KV
 [[env.preview.kv_namespaces]]
@@ -47,7 +44,4 @@ OWNER_DISPLAY_NAME = "kani"
 OWNER_BIO = "Hi kids."
 OWNER_DISCORD_ID = "635137762021998605"
 OWNER_AVATAR_URL = "https://i.pinimg.com/736x/14/3f/9b/143f9ba4d22fea14110deac3a22f3840.jpg"
-OWNER_LINKS_JSON = '[
-  {"label":"Discord","url":"https://discord.com/users/635137762021998605"},
-  {"label":"TikTok","url":"https://tiktok.com/@399fps"}
-]'
+OWNER_LINKS_JSON = '[{"label":"Discord","url":"https://discord.com/users/635137762021998605"},{"label":"TikTok","url":"https://tiktok.com/@399fps"}]'
