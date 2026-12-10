@@ -30,7 +30,7 @@ binding = "BOT_STATUS"
 id = "c09e7a4d5bc041c6a7ef601ede09b479"
 
 # Preview variables
-[vars]
+[env.preview.vars]
 BOT_HEARTBEAT_TIMEOUT_MS = "90000"
 PUBLIC_STATS = "true"
 PUBLIC_LEADERBOARD_CATEGORIES = "favor,vouches"
