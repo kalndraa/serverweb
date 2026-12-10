@@ -91,7 +91,7 @@ function renderHome() {
       <div class="home-member-stat glass-card" aria-label="Registered human members in Misthaven">
         <strong id="registered-human-members">${memberCount}</strong>
         <span>Members</span>
-        <small>registered humans</small>
+        <small>Registered Humans</small>
       </div>
       <p class="hero-note">A community shaped by the people who call it home.</p>
     </section>`;
