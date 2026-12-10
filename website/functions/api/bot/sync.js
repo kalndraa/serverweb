@@ -1,0 +1,162 @@
+import {
+  getHeartbeatTimeoutMs,
+  hasKvBinding,
+  jsonResponse,
+  readJsonRequest,
+  readLatestSync,
+  safeHttpsUrl
+} from '../../_shared.js';
+
+function constantTimeEqual(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+function isAuthorized(request, secret) {
+  if (typeof secret !== 'string' || new TextEncoder().encode(secret).byteLength < 32) {
+    return false;
+  }
+  const provided = request.headers.get('Authorization') || '';
+  return constantTimeEqual(provided, `Bearer ${secret}`);
+}
+
+function validatePayload(payload, timeoutMs, now = Date.now()) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (
+    typeof payload.timestamp !== 'number' ||
+    !Number.isSafeInteger(payload.timestamp) ||
+    payload.timestamp > now + 30000 ||
+    now - payload.timestamp > timeoutMs ||
+    typeof payload.online !== 'boolean'
+  ) {
+    return null;
+  }
+
+  const bot = payload.bot;
+  if (
+    !bot ||
+    typeof bot !== 'object' ||
+    typeof bot.username !== 'string' ||
+    bot.username.trim().length === 0 ||
+    bot.username.length > 100 ||
+    typeof bot.uptimeSeconds !== 'number' ||
+    !Number.isFinite(bot.uptimeSeconds) ||
+    bot.uptimeSeconds < 0
+  ) {
+    return null;
+  }
+
+  if (bot.avatarUrl != null && !safeHttpsUrl(bot.avatarUrl)) return null;
+  if (
+    bot.latencyMs != null &&
+    (typeof bot.latencyMs !== 'number' ||
+      !Number.isFinite(bot.latencyMs) ||
+      bot.latencyMs < 0)
+  ) {
+    return null;
+  }
+
+  let vouches = null;
+  if (payload.vouches != null) {
+    const entries = payload.vouches.leaderboard;
+    const total = payload.vouches.total;
+    if (
+      !Array.isArray(entries) ||
+      entries.length > 5000 ||
+      !Number.isSafeInteger(total) ||
+      total < 0
+    ) {
+      return null;
+    }
+
+    const seenUserIds = new Set();
+    const leaderboard = [];
+    for (const entry of entries) {
+      if (
+        !entry ||
+        typeof entry.userId !== 'string' ||
+        !/^\d{17,20}$/.test(entry.userId) ||
+        seenUserIds.has(entry.userId) ||
+        typeof entry.username !== 'string' ||
+        entry.username.length > 100 ||
+        !Number.isSafeInteger(entry.score) ||
+        entry.score < 1
+      ) {
+        return null;
+      }
+      seenUserIds.add(entry.userId);
+      leaderboard.push({
+        userId: entry.userId,
+        username: entry.username,
+        score: entry.score
+      });
+    }
+
+    const scoreTotal = leaderboard.reduce((sum, entry) => sum + entry.score, 0);
+    if (!Number.isSafeInteger(scoreTotal) || scoreTotal !== total) return null;
+    leaderboard.sort(
+      (left, right) => right.score - left.score || left.username.localeCompare(right.username)
+    );
+    vouches = { total, leaderboard };
+  }
+
+  return {
+    timestamp: payload.timestamp,
+    online: payload.online,
+    bot: {
+      username: bot.username,
+      avatarUrl: safeHttpsUrl(bot.avatarUrl),
+      latencyMs: bot.latencyMs ?? null,
+      uptimeSeconds: bot.uptimeSeconds
+    },
+    vouches
+  };
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!env.BOT_SYNC_SECRET) {
+    return jsonResponse({ error: 'Bot sync has not been configured.' }, 503);
+  }
+  if (!isAuthorized(request, env.BOT_SYNC_SECRET)) {
+    return jsonResponse({ error: 'Unauthorized.' }, 401);
+  }
+
+  const body = await readJsonRequest(request);
+  if (body.error === 'too-large') {
+    return jsonResponse({ error: 'Bot sync payload is too large.' }, 413);
+  }
+  if (body.error) {
+    return jsonResponse({ error: 'Bot sync payload must be valid JSON.' }, 400);
+  }
+
+  let timeoutMs;
+  try {
+    timeoutMs = getHeartbeatTimeoutMs(env);
+  } catch {
+    return jsonResponse({ error: 'Heartbeat configuration is invalid.' }, 500);
+  }
+  const payload = validatePayload(body.value, timeoutMs);
+  if (!payload) {
+    return jsonResponse({ error: 'Invalid or expired bot sync payload.' }, 400);
+  }
+  if (!hasKvBinding(env)) {
+    return jsonResponse({ error: 'Bot status storage is unavailable.' }, 503);
+  }
+
+  try {
+    const latest = await readLatestSync(env);
+    if (latest && payload.timestamp <= latest.timestamp) {
+      return jsonResponse({ error: 'This bot sync is not newer than the latest update.' }, 409);
+    }
+    const expirationTtl = Math.max(60, Math.ceil(timeoutMs / 1000) + 60);
+    await env.BOT_STATUS.put('latest', JSON.stringify(payload), { expirationTtl });
+    return jsonResponse({ accepted: true }, 202);
+  } catch (error) {
+    console.error('[pages-api] BOT_STATUS KV write failed:', error.message);
+    return jsonResponse({ error: 'Bot status storage is unavailable.' }, 503);
+  }
+}

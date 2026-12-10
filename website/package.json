@@ -1,0 +1,16 @@
+{
+  "name": "misthaven-website",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Misthaven Cloudflare Pages website and API",
+  "scripts": {
+    "dev": "wrangler pages dev public --kv BOT_STATUS",
+    "deploy": "wrangler pages deploy public",
+    "test": "node --test",
+    "check": "wrangler pages functions build"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
+  }
+}

@@ -1,0 +1,980 @@
+------formdata-undici-069587497108
+Content-Disposition: form-data; name="metadata"
+
+{"main_module":"functionsWorker-0.8713154013754113.js"}
+------formdata-undici-069587497108
+Content-Disposition: form-data; name="functionsWorker-0.8713154013754113.js"; filename="functionsWorker-0.8713154013754113.js"
+Content-Type: application/javascript+module
+
+var __defProp = Object.defineProperty;
+var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
+
+// _shared.js
+function jsonResponse(body, status = 200, headers = {}) {
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("Content-Type", "application/json; charset=utf-8");
+  responseHeaders.set("Cache-Control", "no-store");
+  return new Response(JSON.stringify(body), { status, headers: responseHeaders });
+}
+__name(jsonResponse, "jsonResponse");
+function getHeartbeatTimeoutMs(env) {
+  const configured = env.BOT_HEARTBEAT_TIMEOUT_MS;
+  const timeout = configured == null || configured === "" ? 9e4 : Number(configured);
+  if (!Number.isSafeInteger(timeout) || timeout < 1e3) {
+    throw new Error("BOT_HEARTBEAT_TIMEOUT_MS must be an integer of at least 1000.");
+  }
+  return timeout;
+}
+__name(getHeartbeatTimeoutMs, "getHeartbeatTimeoutMs");
+function hasKvBinding(env) {
+  return Boolean(
+    env?.BOT_STATUS && typeof env.BOT_STATUS.get === "function" && typeof env.BOT_STATUS.put === "function"
+  );
+}
+__name(hasKvBinding, "hasKvBinding");
+async function readLatestSync(env) {
+  if (!hasKvBinding(env)) {
+    throw new Error("BOT_STATUS KV binding is unavailable.");
+  }
+  return env.BOT_STATUS.get("latest", { type: "json" });
+}
+__name(readLatestSync, "readLatestSync");
+function heartbeatStatus(snapshot, timeoutMs, now = Date.now()) {
+  if (!snapshot || typeof snapshot !== "object") {
+    return { online: false, lastHeartbeatAt: null };
+  }
+  const timestamp = snapshot.timestamp;
+  const validTimestamp = typeof timestamp === "number" && Number.isSafeInteger(timestamp);
+  const lastHeartbeatAt = validTimestamp && Number.isFinite(new Date(timestamp).getTime()) ? new Date(timestamp).toISOString() : null;
+  const age = now - timestamp;
+  if (snapshot.online !== true || !validTimestamp || age < 0 || age > timeoutMs) {
+    return { online: false, lastHeartbeatAt };
+  }
+  const sourceBot = snapshot.bot || {};
+  const avatarUrl = safeHttpsUrl(sourceBot.avatarUrl);
+  return {
+    online: true,
+    lastHeartbeatAt,
+    username: typeof sourceBot.username === "string" ? sourceBot.username : null,
+    avatarUrl,
+    latencyMs: typeof sourceBot.latencyMs === "number" && Number.isFinite(sourceBot.latencyMs) && sourceBot.latencyMs >= 0 ? sourceBot.latencyMs : null,
+    uptimeSeconds: typeof sourceBot.uptimeSeconds === "number" && Number.isFinite(sourceBot.uptimeSeconds) && sourceBot.uptimeSeconds >= 0 ? sourceBot.uptimeSeconds : null
+  };
+}
+__name(heartbeatStatus, "heartbeatStatus");
+function safeHttpUrl(value) {
+  if (typeof value !== "string" || value.length === 0) return null;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+__name(safeHttpUrl, "safeHttpUrl");
+function safeHttpsUrl(value) {
+  if (typeof value !== "string" || value.length === 0) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+__name(safeHttpsUrl, "safeHttpsUrl");
+function parseOwnerLinks(value) {
+  let links;
+  try {
+    links = JSON.parse(value || "[]");
+  } catch {
+    throw new Error("OWNER_LINKS_JSON must be valid JSON.");
+  }
+  if (!Array.isArray(links)) {
+    throw new Error("OWNER_LINKS_JSON must be a JSON array.");
+  }
+  return links.map((link, index) => {
+    const url = link && safeHttpUrl(link.url);
+    if (typeof link?.label !== "string" || typeof link.url !== "string" || !url) {
+      throw new Error(`OWNER_LINKS_JSON item ${index} must have a label and HTTP(S) URL.`);
+    }
+    return { label: link.label.trim(), url };
+  });
+}
+__name(parseOwnerLinks, "parseOwnerLinks");
+function readVouches(snapshot) {
+  const vouches = snapshot?.vouches;
+  if (!vouches || !Number.isSafeInteger(vouches.total) || vouches.total < 0 || !Array.isArray(vouches.leaderboard)) {
+    return null;
+  }
+  return vouches;
+}
+__name(readVouches, "readVouches");
+async function readJsonRequest(request, maxBytes = 1024 * 1024) {
+  const contentType = (request.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return { error: "invalid-json" };
+  }
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return { error: "too-large" };
+  }
+  if (!request.body) return { error: "invalid-json" };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        return { error: "too-large" };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { error: "invalid-json" };
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { value: JSON.parse(new TextDecoder().decode(bytes)) };
+  } catch {
+    return { error: "invalid-json" };
+  }
+}
+__name(readJsonRequest, "readJsonRequest");
+
+// api/bot/stats.js
+async function onRequestGet({ env }) {
+  if (!hasKvBinding(env)) {
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+  try {
+    const snapshot = await readLatestSync(env);
+    const status = heartbeatStatus(snapshot, getHeartbeatTimeoutMs(env));
+    if (!status.online) {
+      return jsonResponse({
+        unavailable: true,
+        error: "Statistics are unavailable while the bot is offline."
+      }, 503);
+    }
+    if (env.PUBLIC_STATS !== "true") {
+      return jsonResponse({
+        available: false,
+        message: "Public statistics have not been enabled."
+      });
+    }
+    const vouches = readVouches(snapshot);
+    if (!vouches) {
+      return jsonResponse({
+        available: false,
+        message: "Public vouch statistics have not been synced."
+      });
+    }
+    return jsonResponse({ available: true, stats: { vouches: vouches.total } });
+  } catch (error) {
+    console.error("[pages-api] BOT_STATUS KV read failed:", error.message);
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+}
+__name(onRequestGet, "onRequestGet");
+
+// api/bot/status.js
+async function onRequestGet2({ env }) {
+  if (!hasKvBinding(env)) {
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+  try {
+    const [snapshot, timeoutMs] = await Promise.all([
+      readLatestSync(env),
+      Promise.resolve(getHeartbeatTimeoutMs(env))
+    ]);
+    return jsonResponse(heartbeatStatus(snapshot, timeoutMs));
+  } catch (error) {
+    console.error("[pages-api] BOT_STATUS KV read failed:", error.message);
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+}
+__name(onRequestGet2, "onRequestGet");
+
+// api/bot/sync.js
+function constantTimeEqual(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+__name(constantTimeEqual, "constantTimeEqual");
+function isAuthorized(request, secret) {
+  if (typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32) {
+    return false;
+  }
+  const provided = request.headers.get("Authorization") || "";
+  return constantTimeEqual(provided, `Bearer ${secret}`);
+}
+__name(isAuthorized, "isAuthorized");
+function validatePayload(payload, timeoutMs, now = Date.now()) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  if (typeof payload.timestamp !== "number" || !Number.isSafeInteger(payload.timestamp) || payload.timestamp > now + 3e4 || now - payload.timestamp > timeoutMs || typeof payload.online !== "boolean") {
+    return null;
+  }
+  const bot = payload.bot;
+  if (!bot || typeof bot !== "object" || typeof bot.username !== "string" || bot.username.trim().length === 0 || bot.username.length > 100 || typeof bot.uptimeSeconds !== "number" || !Number.isFinite(bot.uptimeSeconds) || bot.uptimeSeconds < 0) {
+    return null;
+  }
+  if (bot.avatarUrl != null && !safeHttpsUrl(bot.avatarUrl)) return null;
+  if (bot.latencyMs != null && (typeof bot.latencyMs !== "number" || !Number.isFinite(bot.latencyMs) || bot.latencyMs < 0)) {
+    return null;
+  }
+  let vouches = null;
+  if (payload.vouches != null) {
+    const entries = payload.vouches.leaderboard;
+    const total = payload.vouches.total;
+    if (!Array.isArray(entries) || entries.length > 5e3 || !Number.isSafeInteger(total) || total < 0) {
+      return null;
+    }
+    const seenUserIds = /* @__PURE__ */ new Set();
+    const leaderboard = [];
+    for (const entry of entries) {
+      if (!entry || typeof entry.userId !== "string" || !/^\d{17,20}$/.test(entry.userId) || seenUserIds.has(entry.userId) || typeof entry.username !== "string" || entry.username.length > 100 || !Number.isSafeInteger(entry.score) || entry.score < 1) {
+        return null;
+      }
+      seenUserIds.add(entry.userId);
+      leaderboard.push({
+        userId: entry.userId,
+        username: entry.username,
+        score: entry.score
+      });
+    }
+    const scoreTotal = leaderboard.reduce((sum, entry) => sum + entry.score, 0);
+    if (!Number.isSafeInteger(scoreTotal) || scoreTotal !== total) return null;
+    leaderboard.sort(
+      (left, right) => right.score - left.score || left.username.localeCompare(right.username)
+    );
+    vouches = { total, leaderboard };
+  }
+  return {
+    timestamp: payload.timestamp,
+    online: payload.online,
+    bot: {
+      username: bot.username,
+      avatarUrl: safeHttpsUrl(bot.avatarUrl),
+      latencyMs: bot.latencyMs ?? null,
+      uptimeSeconds: bot.uptimeSeconds
+    },
+    vouches
+  };
+}
+__name(validatePayload, "validatePayload");
+async function onRequestPost({ request, env }) {
+  if (!env.BOT_SYNC_SECRET) {
+    return jsonResponse({ error: "Bot sync has not been configured." }, 503);
+  }
+  if (!isAuthorized(request, env.BOT_SYNC_SECRET)) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+  const body = await readJsonRequest(request);
+  if (body.error === "too-large") {
+    return jsonResponse({ error: "Bot sync payload is too large." }, 413);
+  }
+  if (body.error) {
+    return jsonResponse({ error: "Bot sync payload must be valid JSON." }, 400);
+  }
+  let timeoutMs;
+  try {
+    timeoutMs = getHeartbeatTimeoutMs(env);
+  } catch {
+    return jsonResponse({ error: "Heartbeat configuration is invalid." }, 500);
+  }
+  const payload = validatePayload(body.value, timeoutMs);
+  if (!payload) {
+    return jsonResponse({ error: "Invalid or expired bot sync payload." }, 400);
+  }
+  if (!hasKvBinding(env)) {
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+  try {
+    const latest = await readLatestSync(env);
+    if (latest && payload.timestamp <= latest.timestamp) {
+      return jsonResponse({ error: "This bot sync is not newer than the latest update." }, 409);
+    }
+    const expirationTtl = Math.max(60, Math.ceil(timeoutMs / 1e3) + 60);
+    await env.BOT_STATUS.put("latest", JSON.stringify(payload), { expirationTtl });
+    return jsonResponse({ accepted: true }, 202);
+  } catch (error) {
+    console.error("[pages-api] BOT_STATUS KV write failed:", error.message);
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+}
+__name(onRequestPost, "onRequestPost");
+
+// api/leaderboard/vouches.js
+function parseInteger(value, fallback) {
+  const raw = value ?? String(fallback);
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+__name(parseInteger, "parseInteger");
+async function onRequestGet3({ request, env }) {
+  if (!hasKvBinding(env)) {
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+  const url = new URL(request.url);
+  if (url.searchParams.getAll("page").length > 1 || url.searchParams.getAll("limit").length > 1) {
+    return jsonResponse({ error: "page and limit may only be specified once." }, 400);
+  }
+  const page = parseInteger(url.searchParams.get("page"), 1);
+  const limit = parseInteger(url.searchParams.get("limit"), 10);
+  if (page === null || page < 1) {
+    return jsonResponse({ error: "page must be a positive integer." }, 400);
+  }
+  if (limit === null || limit < 1 || limit > 50) {
+    return jsonResponse({ error: "limit must be between 1 and 50." }, 400);
+  }
+  if (!(env.PUBLIC_LEADERBOARD_CATEGORIES || "").split(",").map((category) => category.trim().toLowerCase()).includes("vouches")) {
+    return jsonResponse({ error: "This leaderboard category is not enabled." }, 404);
+  }
+  try {
+    const snapshot = await readLatestSync(env);
+    const status = heartbeatStatus(snapshot, getHeartbeatTimeoutMs(env));
+    if (!status.online) {
+      return jsonResponse({
+        unavailable: true,
+        error: "The leaderboard is unavailable while the bot is offline."
+      }, 503);
+    }
+    const vouches = readVouches(snapshot);
+    if (!vouches) {
+      return jsonResponse({
+        unavailable: true,
+        error: "Public vouch data has not been enabled or synced."
+      }, 503);
+    }
+    const total = vouches.leaderboard.length;
+    const pages = Math.ceil(total / limit);
+    const start = (page - 1) * limit;
+    return jsonResponse({
+      category: "vouches",
+      page,
+      limit,
+      total,
+      pages,
+      items: vouches.leaderboard.slice(start, start + limit).map((entry, index) => ({
+        rank: start + index + 1,
+        ...entry,
+        avatarUrl: null
+      }))
+    });
+  } catch (error) {
+    console.error("[pages-api] BOT_STATUS KV read failed:", error.message);
+    return jsonResponse({ error: "Bot status storage is unavailable." }, 503);
+  }
+}
+__name(onRequestGet3, "onRequestGet");
+
+// api/health.js
+async function onRequestGet4() {
+  return jsonResponse({ available: true, checkedAt: (/* @__PURE__ */ new Date()).toISOString() });
+}
+__name(onRequestGet4, "onRequestGet");
+
+// api/owner.js
+async function onRequestGet5({ env }) {
+  try {
+    return jsonResponse({
+      username: env.OWNER_USERNAME || null,
+      displayName: env.OWNER_DISPLAY_NAME || null,
+      bio: env.OWNER_BIO || null,
+      discordId: env.OWNER_DISCORD_ID || null,
+      avatarUrl: safeHttpUrl(env.OWNER_AVATAR_URL),
+      links: parseOwnerLinks(env.OWNER_LINKS_JSON)
+    });
+  } catch {
+    return jsonResponse({ error: "Owner profile configuration is invalid." }, 500);
+  }
+}
+__name(onRequestGet5, "onRequestGet");
+
+// api/site-config.js
+async function onRequestGet6({ env }) {
+  return jsonResponse({
+    supportUrl: safeHttpUrl(env.SUPPORT_URL),
+    discordInviteUrl: safeHttpUrl(env.DISCORD_INVITE_URL)
+  });
+}
+__name(onRequestGet6, "onRequestGet");
+
+// api/_middleware.js
+async function onRequest({ request, env, next }) {
+  const origin = request.headers.get("Origin");
+  const allowedOrigins = (env.CORS_ORIGINS || "").split(",").map((value) => value.trim()).filter(Boolean);
+  if (origin && !allowedOrigins.includes(origin)) {
+    return jsonResponse({ error: "Origin not allowed." }, 403);
+  }
+  const headers = new Headers();
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  headers.set(
+    "Content-Security-Policy",
+    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  );
+  if (origin) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Vary", "Origin");
+  }
+  headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  headers.set("Access-Control-Max-Age", "86400");
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers });
+  }
+  const response = await next();
+  const responseHeaders = new Headers(response.headers);
+  for (const [name, value] of headers) {
+    responseHeaders.set(name, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: responseHeaders
+  });
+}
+__name(onRequest, "onRequest");
+
+// ../.wrangler/tmp/pages-1iz4hq/functionsRoutes-0.47615848617617507.mjs
+var routes = [
+  {
+    routePath: "/api/bot/stats",
+    mountPath: "/api/bot",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet]
+  },
+  {
+    routePath: "/api/bot/status",
+    mountPath: "/api/bot",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet2]
+  },
+  {
+    routePath: "/api/bot/sync",
+    mountPath: "/api/bot",
+    method: "POST",
+    middlewares: [],
+    modules: [onRequestPost]
+  },
+  {
+    routePath: "/api/leaderboard/vouches",
+    mountPath: "/api/leaderboard",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet3]
+  },
+  {
+    routePath: "/api/health",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet4]
+  },
+  {
+    routePath: "/api/owner",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet5]
+  },
+  {
+    routePath: "/api/site-config",
+    mountPath: "/api",
+    method: "GET",
+    middlewares: [],
+    modules: [onRequestGet6]
+  },
+  {
+    routePath: "/api",
+    mountPath: "/api",
+    method: "",
+    middlewares: [onRequest],
+    modules: []
+  }
+];
+
+// ../node_modules/wrangler/node_modules/path-to-regexp/dist.es2015/index.js
+function lexer(str) {
+  var tokens = [];
+  var i = 0;
+  while (i < str.length) {
+    var char = str[i];
+    if (char === "*" || char === "+" || char === "?") {
+      tokens.push({ type: "MODIFIER", index: i, value: str[i++] });
+      continue;
+    }
+    if (char === "\\") {
+      tokens.push({ type: "ESCAPED_CHAR", index: i++, value: str[i++] });
+      continue;
+    }
+    if (char === "{") {
+      tokens.push({ type: "OPEN", index: i, value: str[i++] });
+      continue;
+    }
+    if (char === "}") {
+      tokens.push({ type: "CLOSE", index: i, value: str[i++] });
+      continue;
+    }
+    if (char === ":") {
+      var name = "";
+      var j = i + 1;
+      while (j < str.length) {
+        var code = str.charCodeAt(j);
+        if (
+          // `0-9`
+          code >= 48 && code <= 57 || // `A-Z`
+          code >= 65 && code <= 90 || // `a-z`
+          code >= 97 && code <= 122 || // `_`
+          code === 95
+        ) {
+          name += str[j++];
+          continue;
+        }
+        break;
+      }
+      if (!name)
+        throw new TypeError("Missing parameter name at ".concat(i));
+      tokens.push({ type: "NAME", index: i, value: name });
+      i = j;
+      continue;
+    }
+    if (char === "(") {
+      var count = 1;
+      var pattern = "";
+      var j = i + 1;
+      if (str[j] === "?") {
+        throw new TypeError('Pattern cannot start with "?" at '.concat(j));
+      }
+      while (j < str.length) {
+        if (str[j] === "\\") {
+          pattern += str[j++] + str[j++];
+          continue;
+        }
+        if (str[j] === ")") {
+          count--;
+          if (count === 0) {
+            j++;
+            break;
+          }
+        } else if (str[j] === "(") {
+          count++;
+          if (str[j + 1] !== "?") {
+            throw new TypeError("Capturing groups are not allowed at ".concat(j));
+          }
+        }
+        pattern += str[j++];
+      }
+      if (count)
+        throw new TypeError("Unbalanced pattern at ".concat(i));
+      if (!pattern)
+        throw new TypeError("Missing pattern at ".concat(i));
+      tokens.push({ type: "PATTERN", index: i, value: pattern });
+      i = j;
+      continue;
+    }
+    tokens.push({ type: "CHAR", index: i, value: str[i++] });
+  }
+  tokens.push({ type: "END", index: i, value: "" });
+  return tokens;
+}
+__name(lexer, "lexer");
+function parse(str, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  var tokens = lexer(str);
+  var _a = options.prefixes, prefixes = _a === void 0 ? "./" : _a, _b = options.delimiter, delimiter = _b === void 0 ? "/#?" : _b;
+  var result = [];
+  var key = 0;
+  var i = 0;
+  var path = "";
+  var tryConsume = /* @__PURE__ */ __name(function(type) {
+    if (i < tokens.length && tokens[i].type === type)
+      return tokens[i++].value;
+  }, "tryConsume");
+  var mustConsume = /* @__PURE__ */ __name(function(type) {
+    var value2 = tryConsume(type);
+    if (value2 !== void 0)
+      return value2;
+    var _a2 = tokens[i], nextType = _a2.type, index = _a2.index;
+    throw new TypeError("Unexpected ".concat(nextType, " at ").concat(index, ", expected ").concat(type));
+  }, "mustConsume");
+  var consumeText = /* @__PURE__ */ __name(function() {
+    var result2 = "";
+    var value2;
+    while (value2 = tryConsume("CHAR") || tryConsume("ESCAPED_CHAR")) {
+      result2 += value2;
+    }
+    return result2;
+  }, "consumeText");
+  var isSafe = /* @__PURE__ */ __name(function(value2) {
+    for (var _i = 0, delimiter_1 = delimiter; _i < delimiter_1.length; _i++) {
+      var char2 = delimiter_1[_i];
+      if (value2.indexOf(char2) > -1)
+        return true;
+    }
+    return false;
+  }, "isSafe");
+  var safePattern = /* @__PURE__ */ __name(function(prefix2) {
+    var prev = result[result.length - 1];
+    var prevText = prefix2 || (prev && typeof prev === "string" ? prev : "");
+    if (prev && !prevText) {
+      throw new TypeError('Must have text between two parameters, missing text after "'.concat(prev.name, '"'));
+    }
+    if (!prevText || isSafe(prevText))
+      return "[^".concat(escapeString(delimiter), "]+?");
+    return "(?:(?!".concat(escapeString(prevText), ")[^").concat(escapeString(delimiter), "])+?");
+  }, "safePattern");
+  while (i < tokens.length) {
+    var char = tryConsume("CHAR");
+    var name = tryConsume("NAME");
+    var pattern = tryConsume("PATTERN");
+    if (name || pattern) {
+      var prefix = char || "";
+      if (prefixes.indexOf(prefix) === -1) {
+        path += prefix;
+        prefix = "";
+      }
+      if (path) {
+        result.push(path);
+        path = "";
+      }
+      result.push({
+        name: name || key++,
+        prefix,
+        suffix: "",
+        pattern: pattern || safePattern(prefix),
+        modifier: tryConsume("MODIFIER") || ""
+      });
+      continue;
+    }
+    var value = char || tryConsume("ESCAPED_CHAR");
+    if (value) {
+      path += value;
+      continue;
+    }
+    if (path) {
+      result.push(path);
+      path = "";
+    }
+    var open = tryConsume("OPEN");
+    if (open) {
+      var prefix = consumeText();
+      var name_1 = tryConsume("NAME") || "";
+      var pattern_1 = tryConsume("PATTERN") || "";
+      var suffix = consumeText();
+      mustConsume("CLOSE");
+      result.push({
+        name: name_1 || (pattern_1 ? key++ : ""),
+        pattern: name_1 && !pattern_1 ? safePattern(prefix) : pattern_1,
+        prefix,
+        suffix,
+        modifier: tryConsume("MODIFIER") || ""
+      });
+      continue;
+    }
+    mustConsume("END");
+  }
+  return result;
+}
+__name(parse, "parse");
+function match(str, options) {
+  var keys = [];
+  var re = pathToRegexp(str, keys, options);
+  return regexpToFunction(re, keys, options);
+}
+__name(match, "match");
+function regexpToFunction(re, keys, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  var _a = options.decode, decode = _a === void 0 ? function(x) {
+    return x;
+  } : _a;
+  return function(pathname) {
+    var m = re.exec(pathname);
+    if (!m)
+      return false;
+    var path = m[0], index = m.index;
+    var params = /* @__PURE__ */ Object.create(null);
+    var _loop_1 = /* @__PURE__ */ __name(function(i2) {
+      if (m[i2] === void 0)
+        return "continue";
+      var key = keys[i2 - 1];
+      if (key.modifier === "*" || key.modifier === "+") {
+        params[key.name] = m[i2].split(key.prefix + key.suffix).map(function(value) {
+          return decode(value, key);
+        });
+      } else {
+        params[key.name] = decode(m[i2], key);
+      }
+    }, "_loop_1");
+    for (var i = 1; i < m.length; i++) {
+      _loop_1(i);
+    }
+    return { path, index, params };
+  };
+}
+__name(regexpToFunction, "regexpToFunction");
+function escapeString(str) {
+  return str.replace(/([.+*?=^!:${}()[\]|/\\])/g, "\\$1");
+}
+__name(escapeString, "escapeString");
+function flags(options) {
+  return options && options.sensitive ? "" : "i";
+}
+__name(flags, "flags");
+function regexpToRegexp(path, keys) {
+  if (!keys)
+    return path;
+  var groupsRegex = /\((?:\?<(.*?)>)?(?!\?)/g;
+  var index = 0;
+  var execResult = groupsRegex.exec(path.source);
+  while (execResult) {
+    keys.push({
+      // Use parenthesized substring match if available, index otherwise
+      name: execResult[1] || index++,
+      prefix: "",
+      suffix: "",
+      modifier: "",
+      pattern: ""
+    });
+    execResult = groupsRegex.exec(path.source);
+  }
+  return path;
+}
+__name(regexpToRegexp, "regexpToRegexp");
+function arrayToRegexp(paths, keys, options) {
+  var parts = paths.map(function(path) {
+    return pathToRegexp(path, keys, options).source;
+  });
+  return new RegExp("(?:".concat(parts.join("|"), ")"), flags(options));
+}
+__name(arrayToRegexp, "arrayToRegexp");
+function stringToRegexp(path, keys, options) {
+  return tokensToRegexp(parse(path, options), keys, options);
+}
+__name(stringToRegexp, "stringToRegexp");
+function tokensToRegexp(tokens, keys, options) {
+  if (options === void 0) {
+    options = {};
+  }
+  var _a = options.strict, strict = _a === void 0 ? false : _a, _b = options.start, start = _b === void 0 ? true : _b, _c = options.end, end = _c === void 0 ? true : _c, _d = options.encode, encode = _d === void 0 ? function(x) {
+    return x;
+  } : _d, _e = options.delimiter, delimiter = _e === void 0 ? "/#?" : _e, _f = options.endsWith, endsWith = _f === void 0 ? "" : _f;
+  var endsWithRe = "[".concat(escapeString(endsWith), "]|$");
+  var delimiterRe = "[".concat(escapeString(delimiter), "]");
+  var route = start ? "^" : "";
+  for (var _i = 0, tokens_1 = tokens; _i < tokens_1.length; _i++) {
+    var token = tokens_1[_i];
+    if (typeof token === "string") {
+      route += escapeString(encode(token));
+    } else {
+      var prefix = escapeString(encode(token.prefix));
+      var suffix = escapeString(encode(token.suffix));
+      if (token.pattern) {
+        if (keys)
+          keys.push(token);
+        if (prefix || suffix) {
+          if (token.modifier === "+" || token.modifier === "*") {
+            var mod = token.modifier === "*" ? "?" : "";
+            route += "(?:".concat(prefix, "((?:").concat(token.pattern, ")(?:").concat(suffix).concat(prefix, "(?:").concat(token.pattern, "))*)").concat(suffix, ")").concat(mod);
+          } else {
+            route += "(?:".concat(prefix, "(").concat(token.pattern, ")").concat(suffix, ")").concat(token.modifier);
+          }
+        } else {
+          if (token.modifier === "+" || token.modifier === "*") {
+            throw new TypeError('Can not repeat "'.concat(token.name, '" without a prefix and suffix'));
+          }
+          route += "(".concat(token.pattern, ")").concat(token.modifier);
+        }
+      } else {
+        route += "(?:".concat(prefix).concat(suffix, ")").concat(token.modifier);
+      }
+    }
+  }
+  if (end) {
+    if (!strict)
+      route += "".concat(delimiterRe, "?");
+    route += !options.endsWith ? "$" : "(?=".concat(endsWithRe, ")");
+  } else {
+    var endToken = tokens[tokens.length - 1];
+    var isEndDelimited = typeof endToken === "string" ? delimiterRe.indexOf(endToken[endToken.length - 1]) > -1 : endToken === void 0;
+    if (!strict) {
+      route += "(?:".concat(delimiterRe, "(?=").concat(endsWithRe, "))?");
+    }
+    if (!isEndDelimited) {
+      route += "(?=".concat(delimiterRe, "|").concat(endsWithRe, ")");
+    }
+  }
+  return new RegExp(route, flags(options));
+}
+__name(tokensToRegexp, "tokensToRegexp");
+function pathToRegexp(path, keys, options) {
+  if (path instanceof RegExp)
+    return regexpToRegexp(path, keys);
+  if (Array.isArray(path))
+    return arrayToRegexp(path, keys, options);
+  return stringToRegexp(path, keys, options);
+}
+__name(pathToRegexp, "pathToRegexp");
+
+// ../node_modules/wrangler/templates/pages-template-worker.ts
+var escapeRegex = /[.+?^${}()|[\]\\]/g;
+function getOriginalPathPrefix(requestPath, normalizedPrefix) {
+  let end = 0;
+  for (let index = 0; index < normalizedPrefix.length; index++) {
+    end++;
+    if (normalizedPrefix[index] === "/") {
+      while (requestPath[end] === "/") {
+        end++;
+      }
+    }
+  }
+  return requestPath.slice(0, end);
+}
+__name(getOriginalPathPrefix, "getOriginalPathPrefix");
+function* executeRequest(request) {
+  const requestPath = new URL(request.url).pathname;
+  const normalizedRequestPath = requestPath.replace(/\/+/g, "/");
+  for (const route of [...routes].reverse()) {
+    if (route.method && route.method !== request.method) {
+      continue;
+    }
+    const routeMatcher = match(route.routePath.replace(escapeRegex, "\\$&"), {
+      end: false
+    });
+    const mountMatcher = match(route.mountPath.replace(escapeRegex, "\\$&"), {
+      end: false
+    });
+    const matchResult = routeMatcher(requestPath) || routeMatcher(normalizedRequestPath);
+    const originalMountMatch = mountMatcher(requestPath);
+    const mountMatchResult = originalMountMatch || mountMatcher(normalizedRequestPath);
+    if (matchResult && mountMatchResult) {
+      const path = originalMountMatch ? originalMountMatch.path : getOriginalPathPrefix(requestPath, mountMatchResult.path);
+      for (const handler of route.middlewares.flat()) {
+        yield {
+          handler,
+          params: matchResult.params,
+          path
+        };
+      }
+    }
+  }
+  for (const route of routes) {
+    if (route.method && route.method !== request.method) {
+      continue;
+    }
+    const routeMatcher = match(route.routePath.replace(escapeRegex, "\\$&"), {
+      end: true
+    });
+    const mountMatcher = match(route.mountPath.replace(escapeRegex, "\\$&"), {
+      end: false
+    });
+    const matchResult = routeMatcher(requestPath);
+    const mountMatchResult = mountMatcher(requestPath);
+    if (matchResult && mountMatchResult && route.modules.length) {
+      for (const handler of route.modules.flat()) {
+        yield {
+          handler,
+          params: matchResult.params,
+          path: matchResult.path
+        };
+      }
+      break;
+    }
+  }
+}
+__name(executeRequest, "executeRequest");
+var pages_template_worker_default = {
+  async fetch(originalRequest, env, workerContext) {
+    let request = originalRequest;
+    const handlerIterator = executeRequest(request);
+    let data = {};
+    let isFailOpen = false;
+    const next = /* @__PURE__ */ __name(async (input, init) => {
+      if (input !== void 0) {
+        let url = input;
+        if (typeof input === "string") {
+          url = new URL(input, request.url).toString();
+        }
+        request = new Request(url, init);
+      }
+      const result = handlerIterator.next();
+      if (result.done === false) {
+        const { handler, params, path } = result.value;
+        const context = {
+          request: new Request(request.clone()),
+          functionPath: path,
+          next,
+          params,
+          get data() {
+            return data;
+          },
+          set data(value) {
+            if (typeof value !== "object" || value === null) {
+              throw new Error("context.data must be an object");
+            }
+            data = value;
+          },
+          env,
+          waitUntil: workerContext.waitUntil.bind(workerContext),
+          passThroughOnException: /* @__PURE__ */ __name(() => {
+            isFailOpen = true;
+          }, "passThroughOnException")
+        };
+        const response = await handler(context);
+        if (!(response instanceof Response)) {
+          throw new Error("Your Pages function should return a Response");
+        }
+        return cloneResponse(response);
+      } else if ("ASSETS") {
+        const response = await env["ASSETS"].fetch(request);
+        return cloneResponse(response);
+      } else {
+        const response = await fetch(request);
+        return cloneResponse(response);
+      }
+    }, "next");
+    try {
+      return await next();
+    } catch (error) {
+      if (isFailOpen) {
+        const response = await env["ASSETS"].fetch(request);
+        return cloneResponse(response);
+      }
+      throw error;
+    }
+  }
+};
+var cloneResponse = /* @__PURE__ */ __name((response) => (
+  // https://fetch.spec.whatwg.org/#null-body-status
+  new Response(
+    [101, 204, 205, 304].includes(response.status) ? null : response.body,
+    response
+  )
+), "cloneResponse");
+export {
+  pages_template_worker_default as default
+};
+
+------formdata-undici-069587497108--

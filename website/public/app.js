@@ -1,0 +1,349 @@
+const appRoot = document.querySelector('#app');
+const primaryNav = document.querySelector('.primary-nav');
+const menuToggle = document.querySelector('.menu-toggle');
+const apiNotice = document.querySelector('#api-notice');
+
+const state = {
+  botOnline: false,
+  apiAvailable: false,
+  pageByCategory: { vouches: 1 },
+  status: null
+};
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
+async function requestJson(url) {
+  const response = await fetch(url, { headers: { Accept: 'application/json' } });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body.error || `Request failed (${response.status}).`);
+  }
+  return body;
+}
+
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return days ? `${days}d ${hours}h` : `${hours}h ${minutes}m`;
+}
+
+function formatLatency(value) {
+  return Number.isFinite(value) && value >= 0 ? `${Math.round(value)} ms` : '—';
+}
+
+function showNotice(message) {
+  apiNotice.textContent = message;
+  apiNotice.hidden = false;
+  window.setTimeout(() => { apiNotice.hidden = true; }, 4500);
+}
+
+function updateNavigation() {
+  const currentPath = window.location.pathname;
+  document.querySelectorAll('[data-route]').forEach(link => {
+    link.setAttribute('aria-current', link.dataset.route === currentPath ? 'page' : 'false');
+    if (link.dataset.route === '/leaderboard' || link.dataset.route === '/statistics') {
+      link.hidden = !state.botOnline;
+    }
+  });
+}
+
+function closeMobileNav() {
+  primaryNav.classList.remove('is-open');
+  menuToggle.setAttribute('aria-expanded', 'false');
+}
+
+function renderHome() {
+  return `
+    <section class="page hero">
+      <div class="hero-emblem" aria-hidden="true">✦</div>
+      <p class="eyebrow">A quiet home for the curious</p>
+      <h1>MISTHAVEN</h1>
+      <p class="hero-subtitle">Find your place beyond the veil.</p>
+      <div class="hero-actions">
+        <button class="button button-primary" id="support-link" type="button" disabled title="Support destination is not configured">Support · not configured</button>
+        <button class="button" id="invite-link" type="button" disabled title="Discord invitation is not configured">Join community · not configured</button>
+        <a class="button button-quiet" href="/owner" data-link>Contact owner <span aria-hidden="true">↗</span></a>
+      </div>
+      <p class="hero-note">A community shaped by the people who call it home.</p>
+    </section>`;
+}
+
+async function renderOwner() {
+  appRoot.innerHTML = '<section class="page"><p class="loading">Opening the owner profile…</p></section>';
+  try {
+    const owner = await requestJson('/api/owner');
+    const display = owner.displayName || owner.username;
+    const fallback = display ? escapeHtml(display.slice(0, 1).toUpperCase()) : '✦';
+    const avatar = owner.avatarUrl
+      ? `<img src="${escapeHtml(owner.avatarUrl)}" alt="">`
+      : fallback;
+    const title = display ? escapeHtml(display) : 'Owner profile';
+    const handle = owner.username ? `@${escapeHtml(owner.username)}` : 'Profile details have not been configured.';
+    const bio = owner.bio
+      ? `<p class="profile-bio">${escapeHtml(owner.bio)}</p>`
+      : '<p class="profile-bio">Owner information will appear here when it has been provided.</p>';
+    const links = Array.isArray(owner.links) ? owner.links : [];
+
+    appRoot.innerHTML = `
+      <section class="page">
+        <a class="back-link" href="/" data-link>← Back home</a>
+        <header class="section-heading">
+          <p class="eyebrow">The keeper of the lantern</p>
+          <h1>Owner profile</h1>
+        </header>
+        <article class="glass-card profile-card">
+          <div class="avatar" aria-hidden="true">${avatar}</div>
+          <div class="profile-copy">
+            <h2>${title}</h2>
+            <p>${handle}</p>
+            ${owner.discordId ? `<p>Discord ID · ${escapeHtml(owner.discordId)}</p>` : ''}
+            ${bio}
+            <div class="social-links">
+              ${links.map(link => `<a class="text-link" href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`).join('')}
+            </div>
+          </div>
+        </article>
+      </section>`;
+  } catch (error) {
+    appRoot.innerHTML = `<section class="page"><a class="back-link" href="/" data-link>← Back home</a><div class="glass-card notice-card"><strong>Profile unavailable</strong>${escapeHtml(error.message)}</div></section>`;
+  }
+}
+
+function renderStatus() {
+  const online = state.botOnline && state.status;
+  const statusText = online ? 'Online' : 'Offline';
+  const username = online && state.status.username ? escapeHtml(state.status.username) : 'Not available';
+  const botAvatar = online && state.status.avatarUrl
+    ? `<span class="avatar avatar-small"><img src="${escapeHtml(state.status.avatarUrl)}" alt=""></span>`
+    : '';
+  const latency = online ? formatLatency(state.status.latencyMs) : '—';
+  const uptime = online ? formatDuration(state.status.uptimeSeconds) : '—';
+  const heartbeat = state.status?.lastHeartbeatAt
+    ? new Date(state.status.lastHeartbeatAt).toLocaleString()
+    : 'No heartbeat received';
+  const apiText = state.apiAvailable ? 'Available' : 'Unavailable';
+
+  return `
+    <section class="page">
+      <header class="section-heading">
+        <p class="eyebrow">Connected through the mist</p>
+        <h1>Bot status</h1>
+        <p>Live status is based on the latest bot heartbeat.</p>
+      </header>
+      <div class="glass-card status-card">
+        <div class="status-row"><span class="status-label">Bot</span><span class="status-value ${online ? 'is-online' : 'offline-copy'}"><span class="status-light"></span>${statusText}</span></div>
+        <div class="status-row"><span class="status-label">Bot identity</span><span class="status-value">${botAvatar}${username}</span></div>
+        <div class="status-row"><span class="status-label">Discord latency</span><span class="status-value">${latency}</span></div>
+        <div class="status-row"><span class="status-label">Uptime</span><span class="status-value">${uptime}</span></div>
+        <div class="status-row"><span class="status-label">API</span><span class="status-value">${apiText}</span></div>
+        <div class="status-row"><span class="status-label">Last heartbeat</span><span class="status-value">${escapeHtml(heartbeat)}</span></div>
+      </div>
+    </section>`;
+}
+
+function renderUnavailable(title, message) {
+  return `<section class="page"><header class="section-heading"><p class="eyebrow">Beyond the veil</p><h1>${escapeHtml(title)}</h1></header><div class="glass-card notice-card"><strong>Temporarily unavailable</strong>${escapeHtml(message)}</div></section>`;
+}
+
+async function renderLeaderboard() {
+  if (!state.botOnline) {
+    appRoot.innerHTML = renderUnavailable('Leaderboard', 'The bot is offline. This page will become available automatically when it reconnects.');
+    return;
+  }
+
+  const category = 'vouches';
+  const page = state.pageByCategory[category] || 1;
+  appRoot.innerHTML = '<section class="page"><p class="loading">Gathering the latest standings…</p></section>';
+  try {
+    const result = await requestJson(`/api/leaderboard/${category}?page=${page}&limit=10`);
+    const options = result.items.map(item => `
+      <div class="leader-row">
+        <span class="rank">${item.rank}</span>
+        <span class="leader-identity"><span class="avatar" aria-hidden="true">${escapeHtml((item.username || '?').slice(0, 1).toUpperCase())}</span><span class="leader-name">${escapeHtml(item.username)}</span></span>
+        <span class="leader-score">${item.score} vouch${item.score === 1 ? '' : 'es'}</span>
+      </div>`).join('');
+    const rows = options || '<div class="notice-card">No public leaderboard entries are available yet.</div>';
+    appRoot.innerHTML = `
+      <section class="page">
+        <header class="section-heading">
+          <p class="eyebrow">Recognizing community contributions</p>
+          <h1>Leaderboard</h1>
+          <p>Only configured, approved bot data is shown here.</p>
+        </header>
+        <div class="toolbar"><label for="leaderboard-category">Category
+          <select id="leaderboard-category"><option value="vouches">Vouches</option></select>
+        </label><span class="status-label">${result.total} entr${result.total === 1 ? 'y' : 'ies'}</span></div>
+        <div class="glass-card leaderboard">${rows}</div>
+        <div class="pagination">
+          <button class="button button-quiet" type="button" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>Previous</button>
+          <span class="page-indicator">Page ${result.pages ? page : 0} of ${result.pages}</span>
+          <button class="button button-quiet" type="button" data-page="${page + 1}" ${page >= result.pages ? 'disabled' : ''}>Next</button>
+        </div>
+      </section>`;
+    appRoot.querySelectorAll('[data-page]').forEach(button => {
+      button.addEventListener('click', () => {
+        const nextPage = Number(button.dataset.page);
+        if (nextPage < 1 || nextPage > result.pages) return;
+        state.pageByCategory[category] = nextPage;
+        renderLeaderboard();
+      });
+    });
+  } catch (error) {
+    appRoot.innerHTML = renderUnavailable('Leaderboard', error.message);
+  }
+}
+
+async function renderStatistics() {
+  if (!state.botOnline) {
+    appRoot.innerHTML = renderUnavailable('Statistics', 'The bot is offline. Statistics will return when a fresh heartbeat is received.');
+    return;
+  }
+
+  appRoot.innerHTML = '<section class="page"><p class="loading">Gathering current statistics…</p></section>';
+  try {
+    const result = await requestJson('/api/bot/stats');
+    if (!result.available) {
+      appRoot.innerHTML = `<section class="page"><header class="section-heading"><p class="eyebrow">A small glimpse</p><h1>Statistics</h1></header><div class="glass-card notice-card"><strong>Not configured yet</strong>${escapeHtml(result.message)}</div></section>`;
+      return;
+    }
+    appRoot.innerHTML = `
+      <section class="page">
+        <header class="section-heading"><p class="eyebrow">A small glimpse</p><h1>Statistics</h1></header>
+        <div class="stats-grid">
+          <article class="glass-card stat-card"><p>Community vouches</p><strong>${Number(result.stats.vouches).toLocaleString()}</strong></article>
+        </div>
+      </section>`;
+  } catch (error) {
+    appRoot.innerHTML = renderUnavailable('Statistics', error.message);
+  }
+}
+
+async function renderRoute() {
+  closeMobileNav();
+  updateNavigation();
+  const route = window.location.pathname;
+
+  if (route === '/') {
+    appRoot.innerHTML = renderHome();
+    try {
+      const config = await requestJson('/api/site-config');
+      const support = document.querySelector('#support-link');
+      const invite = document.querySelector('#invite-link');
+      if (config.supportUrl) {
+        const link = document.createElement('a');
+        link.className = 'button button-primary';
+        link.id = 'support-link';
+        link.href = config.supportUrl;
+        link.textContent = 'Support';
+        support.replaceWith(link);
+      }
+      if (config.discordInviteUrl) {
+        const link = document.createElement('a');
+        link.className = 'button';
+        link.id = 'invite-link';
+        link.href = config.discordInviteUrl;
+        link.textContent = 'Join community';
+        invite.replaceWith(link);
+      }
+    } catch (error) {
+      showNotice(`Some links could not be loaded: ${error.message}`);
+    }
+    return;
+  }
+  if (route === '/owner') return renderOwner();
+  if (route === '/status') {
+    appRoot.innerHTML = renderStatus();
+    return;
+  }
+  if (route === '/leaderboard') return renderLeaderboard();
+  if (route === '/statistics') return renderStatistics();
+  appRoot.innerHTML = renderUnavailable('Page not found', 'This page does not exist.');
+}
+
+async function refreshStatus() {
+  const wasBotOnline = state.botOnline;
+  try {
+    const health = await requestJson('/api/health');
+    state.apiAvailable = Boolean(health.available);
+  } catch {
+    state.apiAvailable = false;
+    state.status = null;
+    state.botOnline = false;
+  }
+
+  if (state.apiAvailable) {
+    try {
+      state.status = await requestJson('/api/bot/status');
+      state.botOnline = Boolean(state.status.online);
+    } catch {
+      state.status = null;
+      state.botOnline = false;
+    }
+  }
+
+  updateNavigation();
+  if (window.location.pathname === '/status') {
+    appRoot.innerHTML = renderStatus();
+  } else if (
+    wasBotOnline !== state.botOnline &&
+    ['/leaderboard', '/statistics'].includes(window.location.pathname)
+  ) {
+    renderRoute();
+  }
+}
+
+function createFloatingSymbols() {
+  const field = document.querySelector('.symbol-field');
+  const symbols = ['✧', '☾', '♱', '✦', '◇', '⋆', '☽', '✴', '♢', '✣'];
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  symbols.forEach((symbol, index) => {
+    const element = document.createElement('span');
+    element.className = 'float-symbol';
+    element.textContent = symbol;
+    element.style.left = `${8 + ((index * 37) % 86)}%`;
+    element.style.top = `${7 + ((index * 29) % 84)}%`;
+    element.style.fontSize = `${12 + ((index * 7) % 14)}px`;
+    element.style.opacity = `${0.28 + ((index * 13) % 5) * 0.1}`;
+    element.style.setProperty('--duration', `${11 + index * 1.7}s`);
+    element.style.setProperty('--delay', `${-index * 1.4}s`);
+    element.style.setProperty('--x', `${(index % 2 ? 10 : -10)}px`);
+    element.style.setProperty('--y', `${(index % 3 ? -18 : 15)}px`);
+    element.style.setProperty('--rotation', `${index * 17}deg`);
+    if (reducedMotion) element.style.animation = 'none';
+    field.append(element);
+  });
+}
+
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[data-link]');
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const url = new URL(link.href, window.location.origin);
+  if (url.origin !== window.location.origin) return;
+  event.preventDefault();
+  history.pushState({}, '', url.pathname);
+  renderRoute();
+  appRoot.focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+});
+
+window.addEventListener('popstate', renderRoute);
+menuToggle.addEventListener('click', () => {
+  const open = menuToggle.getAttribute('aria-expanded') !== 'true';
+  menuToggle.setAttribute('aria-expanded', String(open));
+  primaryNav.classList.toggle('is-open', open);
+});
+
+createFloatingSymbols();
+renderRoute();
+refreshStatus();
+window.setInterval(refreshStatus, 15000);

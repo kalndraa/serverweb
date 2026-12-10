@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { onRequest as apiCors } from '../functions/api/_middleware.js';
+import { onRequestGet as getHealth } from '../functions/api/health.js';
+import { onRequestGet as getOwner } from '../functions/api/owner.js';
+import { onRequestGet as getSiteConfig } from '../functions/api/site-config.js';
+import { onRequestPost as postSync } from '../functions/api/bot/sync.js';
+import { onRequestGet as getStatus } from '../functions/api/bot/status.js';
+import { onRequestGet as getStats } from '../functions/api/bot/stats.js';
+import { onRequestGet as getLeaderboard } from '../functions/api/leaderboard/vouches.js';
+
+const syncSecret = 'test-secret-with-at-least-thirty-two-bytes';
+
+class FakeKv {
+  constructor() {
+    this.values = new Map();
+    this.lastExpirationTtl = null;
+  }
+
+  async get(key, options = {}) {
+    const value = this.values.get(key);
+    if (value == null) return null;
+    return options.type === 'json' ? structuredClone(value) : JSON.stringify(value);
+  }
+
+  async put(key, value, options = {}) {
+    this.values.set(key, JSON.parse(value));
+    this.lastExpirationTtl = options.expirationTtl;
+  }
+}
+
+function makeRequest(path, { method = 'GET', headers = {}, body } = {}) {
+  return new Request(`https://misthaven.example${path}`, {
+    method,
+    headers,
+    body
+  });
+}
+
+async function responseJson(response) {
+  return response.json();
+}
+
+function makeSyncPayload(overrides = {}) {
+  return {
+    timestamp: Date.now(),
+    online: true,
+    bot: {
+      username: 'Example Bot',
+      avatarUrl: 'https://cdn.discordapp.com/avatars/123/avatar.png',
+      latencyMs: 42,
+      uptimeSeconds: 120
+    },
+    vouches: {
+      total: 3,
+      leaderboard: [
+        { userId: '100000000000000001', username: 'Moonlit', score: 2 },
+        { userId: '100000000000000002', username: 'Dusk', score: 1 }
+      ]
+    },
+    ...overrides
+  };
+}
+
+test('health, owner, and site configuration endpoints preserve their response shape', async () => {
+  const env = {
+    OWNER_USERNAME: 'nightkeeper',
+    OWNER_DISPLAY_NAME: 'Night Keeper',
+    OWNER_BIO: 'A short configured bio.',
+    OWNER_DISCORD_ID: '123456789012345678',
+    OWNER_AVATAR_URL: 'https://cdn.example/avatar.png',
+    OWNER_LINKS_JSON: '[{"label":"Profile","url":"https://example.com/profile"}]',
+    SUPPORT_URL: 'https://example.com/support',
+    DISCORD_INVITE_URL: 'https://discord.gg/example'
+  };
+
+  const health = await responseJson(await getHealth({ env }));
+  assert.equal(health.available, true);
+  assert.equal(Number.isNaN(Date.parse(health.checkedAt)), false);
+
+  const owner = await responseJson(await getOwner({ env }));
+  assert.deepEqual(owner, {
+    username: 'nightkeeper',
+    displayName: 'Night Keeper',
+    bio: 'A short configured bio.',
+    discordId: '123456789012345678',
+    avatarUrl: 'https://cdn.example/avatar.png',
+    links: [{ label: 'Profile', url: 'https://example.com/profile' }]
+  });
+
+  const siteConfig = await responseJson(await getSiteConfig({ env }));
+  assert.deepEqual(siteConfig, {
+    supportUrl: 'https://example.com/support',
+    discordInviteUrl: 'https://discord.gg/example'
+  });
+
+  const emptyOwner = await responseJson(await getOwner({ env: {} }));
+  assert.equal(emptyOwner.username, null);
+  assert.deepEqual(emptyOwner.links, []);
+  const unsafeLinks = await getOwner({
+    env: { OWNER_LINKS_JSON: '[{"label":"unsafe","url":"javascript:alert(1)"}]' }
+  });
+  assert.equal(unsafeLinks.status, 500);
+});
+
+test('API CORS allows configured origins and rejects others', async () => {
+  const allowed = await apiCors({
+    request: makeRequest('/api/health', {
+      headers: { Origin: 'https://allowed.example' }
+    }),
+    env: { CORS_ORIGINS: 'https://allowed.example, https://other.example' },
+    next: async () => new Response('ok')
+  });
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers.get('Access-Control-Allow-Origin'), 'https://allowed.example');
+  assert.equal(allowed.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(allowed.headers.get('X-Frame-Options'), 'DENY');
+
+  const denied = await apiCors({
+    request: makeRequest('/api/health', {
+      headers: { Origin: 'https://unlisted.example' }
+    }),
+    env: { CORS_ORIGINS: 'https://allowed.example' },
+    next: async () => new Response('should not be called')
+  });
+  assert.equal(denied.status, 403);
+  assert.deepEqual(await responseJson(denied), { error: 'Origin not allowed.' });
+
+  const preflight = await apiCors({
+    request: makeRequest('/api/bot/sync', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://allowed.example' }
+    }),
+    env: { CORS_ORIGINS: 'https://allowed.example' },
+    next: async () => new Response('should not be called')
+  });
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /Authorization/);
+});
+
+test('bot sync authenticates, validates, stores in KV, and preserves API contracts', async () => {
+  const kv = new FakeKv();
+  const baseEnv = {
+    BOT_STATUS: kv,
+    BOT_SYNC_SECRET: syncSecret,
+    BOT_HEARTBEAT_TIMEOUT_MS: '90000'
+  };
+  const authorizedHeaders = {
+    Authorization: `Bearer ${syncSecret}`,
+    'Content-Type': 'application/json'
+  };
+
+  const noSecret = await postSync({
+    request: makeRequest('/api/bot/sync', { method: 'POST' }),
+    env: { BOT_STATUS: kv }
+  });
+  assert.equal(noSecret.status, 503);
+
+  const unauthorized = await postSync({
+    request: makeRequest('/api/bot/sync', { method: 'POST' }),
+    env: baseEnv
+  });
+  assert.equal(unauthorized.status, 401);
+
+  const malformed = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: '{'
+    }),
+    env: baseEnv
+  });
+  assert.equal(malformed.status, 400);
+
+  const tooLarge = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: ' '.repeat(1024 * 1024 + 1)
+    }),
+    env: baseEnv
+  });
+  assert.equal(tooLarge.status, 413);
+
+  const invalidPayload = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(makeSyncPayload({
+        vouches: { total: 4, leaderboard: makeSyncPayload().vouches.leaderboard }
+      }))
+    }),
+    env: baseEnv
+  });
+  assert.equal(invalidPayload.status, 400);
+
+  const noKv = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(makeSyncPayload())
+    }),
+    env: { ...baseEnv, BOT_STATUS: undefined }
+  });
+  assert.equal(noKv.status, 503);
+
+  const payload = makeSyncPayload();
+  const syncResponse = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(payload)
+    }),
+    env: baseEnv
+  });
+  assert.equal(syncResponse.status, 202);
+  assert.equal(kv.lastExpirationTtl, 150);
+  const stored = kv.values.get('latest');
+  assert.deepEqual(Object.keys(stored).sort(), ['bot', 'online', 'timestamp', 'vouches']);
+  assert.equal(stored.bot.username, 'Example Bot');
+  assert.equal('intro' in stored, false);
+
+  const replay = await postSync({
+    request: makeRequest('/api/bot/sync', {
+      method: 'POST',
+      headers: authorizedHeaders,
+      body: JSON.stringify(payload)
+    }),
+    env: baseEnv
+  });
+  assert.equal(replay.status, 409);
+
+  const statusResponse = await getStatus({ env: baseEnv });
+  assert.equal(statusResponse.status, 200);
+  const status = await responseJson(statusResponse);
+  assert.equal(status.online, true);
+  assert.equal(status.username, 'Example Bot');
+  assert.equal(status.latencyMs, 42);
+  assert.equal(status.uptimeSeconds, 120);
+
+  const defaultStats = await responseJson(await getStats({ env: baseEnv }));
+  assert.equal(defaultStats.available, false);
+  assert.match(defaultStats.message, /not been enabled/);
+  const enabledStats = await responseJson(await getStats({
+    env: { ...baseEnv, PUBLIC_STATS: 'true' }
+  }));
+  assert.deepEqual(enabledStats, { available: true, stats: { vouches: 3 } });
+
+  const hiddenLeaderboard = await getLeaderboard({
+    request: makeRequest('/api/leaderboard/vouches'),
+    env: baseEnv
+  });
+  assert.equal(hiddenLeaderboard.status, 404);
+
+  const enabledEnv = { ...baseEnv, PUBLIC_LEADERBOARD_CATEGORIES: 'vouches' };
+  const pageResponse = await getLeaderboard({
+    request: makeRequest('/api/leaderboard/vouches?page=1&limit=1'),
+    env: enabledEnv
+  });
+  const page = await responseJson(pageResponse);
+  assert.equal(page.total, 2);
+  assert.equal(page.pages, 2);
+  assert.equal(page.items[0].username, 'Moonlit');
+  assert.deepEqual(Object.keys(page.items[0]).sort(), [
+    'avatarUrl',
+    'rank',
+    'score',
+    'userId',
+    'username'
+  ]);
+  assert.equal((await getLeaderboard({
+    request: makeRequest('/api/leaderboard/vouches?page=0'),
+    env: enabledEnv
+  })).status, 400);
+  assert.equal((await getLeaderboard({
+    request: makeRequest('/api/leaderboard/vouches?page=1&page=2'),
+    env: enabledEnv
+  })).status, 400);
+
+  kv.values.set('latest', { ...stored, timestamp: Date.now() - 90001 });
+  const staleStatus = await responseJson(await getStatus({ env: baseEnv }));
+  assert.equal(staleStatus.online, false);
+  assert.equal('username' in staleStatus, false);
+  assert.equal('latencyMs' in staleStatus, false);
+  assert.equal((await getStats({ env: { ...baseEnv, PUBLIC_STATS: 'true' } })).status, 503);
+  assert.equal((await getLeaderboard({
+    request: makeRequest('/api/leaderboard/vouches'),
+    env: enabledEnv
+  })).status, 503);
+});
+
+test('bot endpoints report unavailable storage instead of using in-memory production fallback', async () => {
+  const env = { BOT_HEARTBEAT_TIMEOUT_MS: '90000' };
+  assert.equal((await getStatus({ env })).status, 503);
+  assert.equal((await getStats({ env })).status, 503);
+  assert.equal((await getLeaderboard({
+    request: makeRequest('/api/leaderboard/vouches'),
+    env: { ...env, PUBLIC_LEADERBOARD_CATEGORIES: 'vouches' }
+  })).status, 503);
+});
