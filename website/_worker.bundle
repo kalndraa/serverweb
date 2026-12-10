@@ -1,9 +1,9 @@
-------formdata-undici-084970618034
+------formdata-undici-032470861300
 Content-Disposition: form-data; name="metadata"
 
-{"main_module":"functionsWorker-0.3407238260502219.js"}
-------formdata-undici-084970618034
-Content-Disposition: form-data; name="functionsWorker-0.3407238260502219.js"; filename="functionsWorker-0.3407238260502219.js"
+{"main_module":"functionsWorker-0.12362994579754838.js"}
+------formdata-undici-032470861300
+Content-Disposition: form-data; name="functionsWorker-0.12362994579754838.js"; filename="functionsWorker-0.12362994579754838.js"
 Content-Type: application/javascript+module
 
 var __defProp = Object.defineProperty;
@@ -577,7 +577,7 @@ async function onRequest({ request, env, next }) {
 }
 __name(onRequest, "onRequest");
 
-// ../.wrangler/tmp/pages-WrxP8P/functionsRoutes-0.36622933358180754.mjs
+// ../.wrangler/tmp/pages-d3irbd/functionsRoutes-0.3022885652795384.mjs
 var routes = [
   {
     routePath: "/api/bot/stats",
@@ -1109,4 +1109,4 @@ export {
   pages_template_worker_default as default
 };
 
-------formdata-undici-084970618034--
+------formdata-undici-032470861300--
